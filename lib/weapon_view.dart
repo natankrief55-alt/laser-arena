@@ -12,16 +12,14 @@ class WeaponController extends ChangeNotifier {
   int shotId = 0;
   bool reloading = false;
   bool ads = false;
-  int reloadMs = 1000;
 
   void fire() {
     shotId++;
     notifyListeners();
   }
 
-  void setReloading(bool r, int ms) {
+  void setReloading(bool r) {
     reloading = r;
-    reloadMs = ms;
     notifyListeners();
   }
 
@@ -47,21 +45,19 @@ class WeaponView extends StatefulWidget {
   State<WeaponView> createState() => _WeaponViewState();
 }
 
-class _WeaponViewState extends State<WeaponView> with TickerProviderStateMixin {
+class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final _rng = math.Random();
   Duration _last = Duration.zero;
-  double _t = 0; // seconds
+  double _t = 0;
 
-  // recoil state (spring)
   double _kick = 0, _kickV = 0;
-  double _flash = 0; // remaining flash time
+  double _flash = 0;
   int _flashFrame = 0;
   double _flashRot = 0, _flashScale = 1;
   int _lastShot = 0;
   final List<_Shell> _shells = [];
 
-  // reload + ads blend 0..1
   double _reload = 0, _ads = 0, _swap = 1;
   double _swayX = 0, _swayY = 0;
   String _wid = '';
@@ -78,7 +74,7 @@ class _WeaponViewState extends State<WeaponView> with TickerProviderStateMixin {
     super.didUpdateWidget(old);
     if (widget.weapon.id != _wid) {
       _wid = widget.weapon.id;
-      _swap = 0; // raise new weapon from below
+      _swap = 0;
       _shells.clear();
       _kick = 0;
       _kickV = 0;
@@ -100,34 +96,34 @@ class _WeaponViewState extends State<WeaponView> with TickerProviderStateMixin {
 
     if (c.shotId != _lastShot) {
       _lastShot = c.shotId;
-      _kickV += 26 * (0.8 + _rng.nextDouble() * 0.4);
-      _flash = 0.055;
-      _flashFrame = _rng.nextInt(3);
-      _flashRot = (_rng.nextDouble() - 0.5) * 0.35;
-      _flashScale = 0.85 + _rng.nextDouble() * 0.35;
-      _shells.add(_Shell(
-        const Offset(0.5, 0.28),
-        Offset(0.9 + _rng.nextDouble() * 0.5, -(1.6 + _rng.nextDouble() * 0.6)),
-        _rng.nextDouble() * 6,
-        (_rng.nextDouble() - 0.5) * 30,
-      ));
-      if (_shells.length > 12) _shells.removeAt(0);
+      _kickV += 26 * (0.85 + _rng.nextDouble() * 0.3);
+      _flash = 0.04;
+      _flashFrame = _rng.nextInt(4);
+      _flashRot = _rng.nextDouble() * math.pi;
+      _flashScale = 0.8 + _rng.nextDouble() * 0.4;
+      if (!w.boltAction) {
+        _shells.add(_Shell(
+          w.ejectPort,
+          Offset(0.35 + _rng.nextDouble() * 0.25, -(0.9 + _rng.nextDouble() * 0.4)),
+          _rng.nextDouble() * 6,
+          (_rng.nextDouble() - 0.5) * 30,
+        ));
+        if (_shells.length > 10) _shells.removeAt(0);
+      }
     }
 
-    // critically damped-ish spring back to rest; stiffer for light guns
     final k = 1000.0 / w.recoilMs * 4.5;
-    final stiffness = k * k, damping = 2 * k * 0.75;
-    _kickV += (-stiffness * _kick - damping * _kickV) * dt;
+    _kickV += (-(k * k) * _kick - 2 * k * 0.75 * _kickV) * dt;
     _kick += _kickV * dt;
     _flash = math.max(0, _flash - dt);
 
     for (final s in _shells) {
-      s.v += Offset(0, 6.5 * dt);
+      s.v += Offset(0, 3.2 * dt);
       s.p += s.v * dt;
       s.rot += s.spin * dt;
       s.life += dt;
     }
-    _shells.removeWhere((s) => s.life > 1.2);
+    _shells.removeWhere((s) => s.life > 1.0);
 
     _reload += ((c.reloading ? 1 : 0) - _reload) * math.min(1, dt * 9);
     _ads += ((c.ads ? 1 : 0) - _ads) * math.min(1, dt * 12);
@@ -142,99 +138,97 @@ class _WeaponViewState extends State<WeaponView> with TickerProviderStateMixin {
     final w = widget.weapon;
     return LayoutBuilder(builder: (context, box) {
       final sw = box.maxWidth, sh = box.maxHeight;
-      final base = math.min(sw, sh * 16 / 9) * 1.04;
-      final gw = w.spriteWidth * base;
-      final gh = gw / w.aspect;
+      // the renders are 16:9; fit that frame to the screen width, bottom-aligned
+      final fw = math.max(sw, sh * 16 / 9);
+      final fh = fw * 9 / 16;
+      final frameTop = sh - fh;
+      final gx = (fw - sw) / 2;
+      final rect = Rect.fromLTWH(w.left * fw - gx, frameTop + w.top * fh, w.width * fw, w.height * fh);
 
       final kick = _kick.clamp(-0.5, 2.0);
-      final breathe = math.sin(_t * 1.6) * 0.006 * sh + math.sin(_t * 0.9) * 0.004 * sw;
-      final sx = (-_swayX * 0.03 * sw).clamp(-sw * 0.04, sw * 0.04);
-      final sy = (_swayY * 0.03 * sh).clamp(-sh * 0.04, sh * 0.04);
+      final breathe = math.sin(_t * 1.6) * 0.005 * sh;
+      final sx = (-_swayX * 0.025 * sw).clamp(-sw * 0.03, sw * 0.03);
+      final sy = (_swayY * 0.025 * sh).clamp(-sh * 0.03, sh * 0.03);
+      final drop = (_reload * 0.45 + (1 - _swap) * 0.8) * rect.height;
+      final tilt = _reload * 0.25 + (1 - _swap) * 0.2;
+      final adsDy = _ads * rect.height * 0.12;
 
-      // aim-down-sights: pull the gun toward centre-bottom and lower it
-      final adsDx = -_ads * gw * 0.18, adsDy = _ads * gh * 0.28;
-      // reload / weapon swap: drop below the screen and tilt
-      final drop = (_reload * 0.55 + (1 - _swap) * 0.9) * gh;
-      final tilt = _reload * 0.35 + (1 - _swap) * 0.3;
+      final dx = kick * w.recoilKick * sw * 0.5 + sx;
+      final dy = kick * w.recoilKick * sh * 0.7 + sy + breathe + drop + adsDy;
+      final rot = kick * w.recoilRot * 0.5 + tilt;
+      final scale = 1 + kick * 0.015;
 
-      final dx = kick * w.recoilKick * sw * 0.55 + sx + adsDx;
-      final dy = kick * w.recoilKick * sh * 0.8 + sy + breathe + drop + adsDy;
-      final rot = kick * w.recoilRot * 0.6 + tilt;
-      final scale = 1 + kick * 0.02 - _ads * 0.05;
-
-      final muzzle = Offset(0, w.muzzleY * gh);
-      final fs = gh * w.flashSize * _flashScale;
+      final muzzle = Offset(w.muzzleX * rect.width, w.muzzleY * rect.height);
+      final fs = fw * w.flashSize * _flashScale;
+      final shellW = fw * (w.shotgunShell ? 0.022 : 0.012);
 
       return Stack(
         clipBehavior: Clip.none,
         children: [
-          // light thrown on the scene by the muzzle flash
           if (_flash > 0)
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
-                      center: Alignment(((sw - gw + dx) / sw) * 2 - 1, ((sh - gh + muzzle.dy + dy) / sh) * 2 - 1),
-                      radius: 0.9,
-                      colors: [const Color(0x55FFB040), const Color(0x00FFB040)],
+                      center: Alignment(
+                        ((rect.left + muzzle.dx + dx) / sw) * 2 - 1,
+                        ((rect.top + muzzle.dy + dy) / sh) * 2 - 1,
+                      ),
+                      radius: 0.6,
+                      colors: const [Color(0x2EFFB45A), Color(0x00FFB45A)],
                     ),
                   ),
                 ),
               ),
             ),
-          Positioned(
-            right: -dx * 0 - gw * 0.02,
-            bottom: -gh * 0.02,
-            width: gw,
-            height: gh,
+          Positioned.fromRect(
+            rect: rect,
             child: Transform.translate(
               offset: Offset(dx, dy),
               child: Transform.rotate(
                 angle: rot,
-                alignment: const Alignment(0.8, 0.9),
+                alignment: const Alignment(0.7, 1),
                 child: Transform.scale(
                   scale: scale,
                   alignment: Alignment.bottomRight,
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      // shells fly out of the ejection port (behind the flash, above the gun)
+                      Image.asset(w.sprite, width: rect.width, height: rect.height, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
                       for (final s in _shells)
                         Positioned(
-                          left: s.p.dx * gw,
-                          top: s.p.dy * gh,
+                          left: s.p.dx * rect.width,
+                          top: s.p.dy * rect.height,
                           child: Opacity(
-                            opacity: (1 - s.life / 1.2).clamp(0.0, 1.0),
+                            opacity: (1 - s.life).clamp(0.0, 1.0),
                             child: Transform.rotate(
                               angle: s.rot,
                               child: Container(
-                                width: gh * (w.shotgunShell ? 0.09 : 0.06),
-                                height: gh * (w.shotgunShell ? 0.035 : 0.022),
+                                width: shellW,
+                                height: shellW * 0.38,
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(2),
+                                  borderRadius: BorderRadius.circular(1.5),
                                   gradient: LinearGradient(
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
                                     colors: w.shotgunShell
-                                        ? const [Color(0xFFE0453A), Color(0xFF8A1E18)]
-                                        : const [Color(0xFFFFE08A), Color(0xFFB8862E)],
+                                        ? const [Color(0xFFD8463C), Color(0xFF7A1B16)]
+                                        : const [Color(0xFFF7D27A), Color(0xFF9C7026)],
                                   ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      Image.asset(w.sprite, width: gw, height: gh, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
                       if (_flash > 0)
                         Positioned(
-                          left: muzzle.dx - fs * 0.92,
+                          left: muzzle.dx - fs / 2,
                           top: muzzle.dy - fs / 2,
                           width: fs,
                           height: fs,
                           child: Transform.rotate(
                             angle: _flashRot,
-                            alignment: const Alignment(0.84, 0),
                             child: Image.asset('assets/fx/flash$_flashFrame.png', fit: BoxFit.fill),
                           ),
                         ),

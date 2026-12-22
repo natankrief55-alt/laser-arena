@@ -39,7 +39,7 @@ class LevelPainter extends CustomPainter {
     final deg = roll * 180 / math.pi;
     final level = deg.abs() < 1.5;
     final col = level ? kHudGreen : kHudWhite;
-    final half = size.width * 0.27;
+    final half = size.width * 0.2;
     final gap = 70.0;
 
     // fixed reference marks (phone frame)
@@ -53,7 +53,7 @@ class LevelPainter extends CustomPainter {
     canvas.translate(c.dx, c.dy);
     canvas.rotate(roll);
     final p = Paint()
-      ..color = col.withValues(alpha: level ? 0.95 : 0.7)
+      ..color = col.withValues(alpha: level ? 0.45 : 0.6)
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(Offset(-half, 0), Offset(-gap, 0), p);
@@ -68,8 +68,9 @@ class LevelPainter extends CustomPainter {
     canvas.restore();
 
     // degree readout
+    if (level) return;
     final tp = TextPainter(
-      text: TextSpan(text: '${deg.abs().toStringAsFixed(0)}°', style: teko(22, color: col)),
+      text: TextSpan(text: '${deg.abs().toStringAsFixed(0)}°', style: teko(18, color: col)),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, c.translate(half + 34, -tp.height / 2));
@@ -195,7 +196,7 @@ class AmmoPanel extends StatelessWidget {
     final low = ammo <= (weapon.mag / 4).ceil();
     final pips = math.min(weapon.mag, 30);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
@@ -203,30 +204,30 @@ class AmmoPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           textDirection: TextDirection.ltr,
           children: [
-            Text('$ammo', style: teko(58, color: low ? kHudRed : kHudWhite)),
+            Text('$ammo', style: teko(44, color: low ? kHudRed : kHudWhite)),
             const SizedBox(width: 6),
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text('/ $reserve', style: teko(26, color: kHudDim, w: FontWeight.w500)),
+              child: Text('/ $reserve', style: teko(22, color: kHudDim, w: FontWeight.w500)),
             ),
           ],
         ),
         const SizedBox(height: 4),
         Row(
           mainAxisSize: MainAxisSize.min,
-          textDirection: TextDirection.rtl,
+          textDirection: TextDirection.ltr,
           children: [
             for (var i = 0; i < pips; i++)
               Container(
                 width: weapon.mag > 15 ? 3 : 5,
-                height: 12,
-                margin: const EdgeInsets.only(left: 2),
+                height: 9,
+                margin: const EdgeInsets.only(right: 2),
                 color: i < (ammo * pips / weapon.mag).round() ? (low ? kHudRed : kHudWhite) : const Color(0x33FFFFFF),
               ),
           ],
         ),
         const SizedBox(height: 4),
-        Text(reloading ? 'RELOADING' : weapon.code, style: teko(22, color: reloading ? kHudGold : kHudDim, w: FontWeight.w500)),
+        Text(reloading ? 'RELOADING' : weapon.code, style: teko(18, color: reloading ? kHudGold : kHudDim, w: FontWeight.w500)),
       ],
     );
   }

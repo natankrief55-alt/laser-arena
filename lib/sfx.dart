@@ -1,13 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:audioplayers/audioplayers.dart';
 
-/// Small round-robin sound player so rapid fire can overlap.
+/// Round-robin sound player so rapid fire can overlap.
+/// Gunshots are real recordings; each weapon has two takes for variety.
 class Sfx {
   static final Sfx instance = Sfx._();
   Sfx._();
 
-  final List<AudioPlayer> _players = List.generate(6, (_) => AudioPlayer());
+  final List<AudioPlayer> _players = List.generate(8, (_) => AudioPlayer());
+  final _rng = math.Random();
   int _next = 0;
   bool _ready = false;
+
+  static const _variants = {'pistol', 'rifle', 'shotgun', 'sniper'};
 
   Future<void> init() async {
     if (_ready) return;
@@ -21,9 +27,11 @@ class Sfx {
   }
 
   void play(String name, {double volume = 1.0}) {
+    var file = name;
+    if (_variants.contains(name) && _rng.nextBool()) file = '${name}2';
     final p = _players[_next];
     _next = (_next + 1) % _players.length;
-    p.play(AssetSource('sfx/$name.wav'), volume: volume, mode: PlayerMode.lowLatency).catchError((_) {});
+    p.play(AssetSource('sfx/$file.wav'), volume: volume, mode: PlayerMode.lowLatency).catchError((_) {});
   }
 
   Future<void> dispose() async {
