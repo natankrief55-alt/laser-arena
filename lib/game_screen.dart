@@ -10,6 +10,7 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'hud.dart';
+import 'match.dart';
 import 'motion.dart';
 import 'painters.dart';
 import 'sfx.dart';
@@ -22,6 +23,7 @@ class Target {
   final Rect head;
   final Rect torso;
   final Rect legs;
+  List<double>? shirt; // average torso RGB, filled from the camera frame
   Target(this.body, this.head, this.torso, this.legs);
 
   /// Which part of the player a point falls on, or null if it misses.
@@ -37,7 +39,8 @@ class Target {
 class GameScreen extends StatefulWidget {
   final String playerName;
   final int shirt;
-  const GameScreen({super.key, required this.playerName, required this.shirt});
+  final MatchSession? session;
+  const GameScreen({super.key, required this.playerName, required this.shirt, this.session});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -85,6 +88,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   // training stats
   int _shots = 0, _hits = 0, _heads = 0;
 
+  // multiplayer
+  MatchSession? get _s => widget.session;
+  StreamSubscription<MatchEvent>? _evSub;
+  double _hurtT = 1; // damage flash progress
+  final List<({String text, DateTime at})> _feed = [];
+  double _respawnPoll = 0;
+
   Weapon get weapon => weapons[_wep];
 
   @override
@@ -96,6 +106,29 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _motion.start();
     _ticker = createTicker(_tick)..start();
     _startCamera();
+    _s?.addListener(_onSession);
+    _evSub = _s?.events.listen(_onEvent);
+  }
+
+  void _onSession() {
+    if (!mounted) return;
+    if (_s!.closed) Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
+  String _nameOf(String id) => _s?.players[id]?.name ?? '?';
+
+  void _onEvent(MatchEvent e) {
+    final s = _s!;
+    if (e.to == s.myId) {
+      _hurtT = 0;
+      Sfx.instance.play('hurt', volume: .8);
+      HapticFeedback.heavyImpact();
+      _say(e.kill ? 'חוסלת ע"י ${_nameOf(e.from)}' : 'נפגעת ע"י ${_nameOf(e.from)}', kHudRed);
+    }
+    if (e.kill) {
+      _feed.insert(0, (text: '${_nameOf(e.from)}  ▸  ${_nameOf(e.to)}', at: DateTime.now()));
+      if (_feed.length > 4) _feed.removeLast();
+    }
   }
 
   @override
@@ -104,6 +137,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _ticker.dispose();
     _autoTimer?.cancel();
     _bannerTimer?.cancel();
+    _evSub?.cancel();
+    _s?.removeListener(_onSession);
     _motion.dispose();
     _stopCamera();
     _detector.close();
@@ -129,6 +164,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         ? Offset((_rng.nextDouble() - 0.5) * _shakeAmt, (_rng.nextDouble() - 0.5) * _shakeAmt)
         : Offset.zero;
     if (_hitT < 1) _hitT = math.min(1, _hitT + dt / 0.3);
+    if (_hurtT < 1) _hurtT = math.min(1, _hurtT + dt / 0.6);
+    _feed.removeWhere((f) => DateTime.now().difference(f.at).inSeconds > 5);
+    _respawnPoll += dt;
+    if (_respawnPoll > 0.5) {
+      _respawnPoll = 0;
+      _s?.respawnIfDue();
+    }
     if (mounted) setState(() {});
   }
 
@@ -195,7 +237,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       final targets = <Target>[];
       for (final pose in poses) {
         final t = _targetFromPose(pose);
-        if (t != null) targets.add(t);
+        if (t != null) {
+          if (_s != null) t.shirt = _sampleColor(img, t.torso, rot);
+          targets.add(t);
+        }
       }
       _targets = targets;
       _imgSize = upright;
@@ -204,6 +249,79 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     } finally {
       _busy = false;
     }
+  }
+
+  /// Average colour of a torso rect (upright image coords) from the raw frame.
+  List<double>? _sampleColor(CameraImage img, Rect r, InputImageRotation rot) {
+    if (r.isEmpty) return null;
+    final w = img.width, h = img.height;
+    final bytes = img.planes.first.bytes;
+    final row = img.planes.first.bytesPerRow;
+    double sr = 0, sg = 0, sb = 0;
+    var n = 0;
+    for (var iy = 0; iy < 6; iy++) {
+      for (var ix = 0; ix < 6; ix++) {
+        final ux = r.left + r.width * (0.25 + 0.5 * ix / 5);
+        final uy = r.top + r.height * (0.15 + 0.5 * iy / 5);
+        int x, y;
+        switch (rot) {
+          case InputImageRotation.rotation90deg:
+            x = uy.toInt();
+            y = (h - 1 - ux).toInt();
+          case InputImageRotation.rotation180deg:
+            x = (w - 1 - ux).toInt();
+            y = (h - 1 - uy).toInt();
+          case InputImageRotation.rotation270deg:
+            x = (w - 1 - uy).toInt();
+            y = ux.toInt();
+          default:
+            x = ux.toInt();
+            y = uy.toInt();
+        }
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        double R, G, B;
+        if (Platform.isAndroid) {
+          // NV21: Y plane, then interleaved V/U at half resolution
+          final yy = bytes[y * row + x].toDouble();
+          final uvIndex = h * row + (y >> 1) * row + (x & ~1);
+          if (uvIndex + 1 >= bytes.length) continue;
+          final v = bytes[uvIndex] - 128.0, u = bytes[uvIndex + 1] - 128.0;
+          R = yy + 1.402 * v;
+          G = yy - 0.344 * u - 0.714 * v;
+          B = yy + 1.772 * u;
+        } else {
+          final i = y * row + x * 4;
+          if (i + 2 >= bytes.length) continue;
+          B = bytes[i].toDouble();
+          G = bytes[i + 1].toDouble();
+          R = bytes[i + 2].toDouble();
+        }
+        sr += R.clamp(0, 255);
+        sg += G.clamp(0, 255);
+        sb += B.clamp(0, 255);
+        n++;
+      }
+    }
+    if (n == 0) return null;
+    return [sr / n, sg / n, sb / n];
+  }
+
+  static double _colorDist(List<double> a, Color c) {
+    final b = [c.r * 255, c.g * 255, c.b * 255];
+    final sa = a[0] + a[1] + a[2] + 1, sb = b[0] + b[1] + b[2] + 1;
+    final chroma = math.sqrt(math.pow(a[0] / sa - b[0] / sb, 2) + math.pow(a[1] / sa - b[1] / sb, 2) + math.pow(a[2] / sa - b[2] / sb, 2)) * 600;
+    return chroma + (sa - sb).abs() / 6;
+  }
+
+  /// Which enemy was hit: the only one, or the one whose shirt colour matches best.
+  String? _pickVictim(Target t) {
+    final s = _s!;
+    final me = s.me;
+    final enemies = s.players.values.where((p) => p.id != s.myId && p.alive && !(s.teams && me != null && p.team == me.team)).toList();
+    if (enemies.isEmpty) return null;
+    if (enemies.length == 1 || t.shirt == null) return enemies.first.id;
+    enemies.sort((a, b) => _colorDist(t.shirt!, shirtColors[a.color].color).compareTo(_colorDist(t.shirt!, shirtColors[b.color].color)));
+    return enemies.first.id;
   }
 
   InputImage? _toInputImage(CameraImage img) {
@@ -330,6 +448,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final w = weapon;
     final now = DateTime.now();
     if (_reloading || now.difference(_lastShot).inMilliseconds < w.fireMs) return;
+    if (_s != null && (_s!.state != 'playing' || _s!.me?.alive == false)) return;
     if ((_ammo[w.id] ?? 0) <= 0) {
       Sfx.instance.play('empty', volume: .7);
       _reload();
@@ -361,9 +480,23 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         final head = aim.zone == HitZone.head;
         if (head) _heads++;
         final dmg = (w.damage * aim.zone.multiplier).round();
-        final kill = dmg >= 100;
-        _hitMarker(kill);
-        _say('${aim.zone.label}  $dmg', head || kill ? kHudRed : kHudWhite);
+        if (_s != null) {
+          final victim = _pickVictim(aim.t);
+          if (victim != null) {
+            _hitMarker(false);
+            _say('${aim.zone.label}  $dmg  ${_nameOf(victim)}', head ? kHudRed : kHudWhite);
+            _s!.hit(to: victim, zone: aim.zone, damage: dmg, weapon: w.code).then((kill) {
+              if (kill && mounted) {
+                _hitMarker(true);
+                _say('ELIMINATED  ${_nameOf(victim)}', kHudRed);
+              }
+            }).catchError((_) {});
+          }
+        } else {
+          final kill = dmg >= 100;
+          _hitMarker(kill);
+          _say('${aim.zone.label}  $dmg', head || kill ? kHudRed : kHudWhite);
+        }
       }
     }
     if (_ammo[w.id] == 0) {
@@ -520,23 +653,39 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             top: 10 + pad.top,
             right: 16 + pad.right,
             child: IgnorePointer(
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: 'HITS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
-                  TextSpan(text: '$_hits/$_shots  ', style: teko(22)),
-                  TextSpan(text: 'HS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
-                  TextSpan(text: '$_heads', style: teko(22, color: kHudRed)),
-                ]),
-                textDirection: TextDirection.ltr,
-              ),
+              child: _s == null
+                  ? Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: 'HITS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
+                        TextSpan(text: '$_hits/$_shots  ', style: teko(22)),
+                        TextSpan(text: 'HS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
+                        TextSpan(text: '$_heads', style: teko(22, color: kHudRed)),
+                      ]),
+                      textDirection: TextDirection.ltr,
+                    )
+                  : _ScoreBoard(session: _s!),
             ),
           ),
+          if (_feed.isNotEmpty)
+            Positioned(
+              top: 50 + pad.top,
+              right: 16 + pad.right,
+              child: IgnorePointer(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [for (final f in _feed) Text(f.text, style: rubik(14))],
+                ),
+              ),
+            ),
           Positioned(
             top: 8 + pad.top,
             left: 12 + pad.left,
             child: HudButton(size: 38, onTap: () => Navigator.of(context).pop(), child: const Icon(Icons.close, color: kHudWhite, size: 18)),
           ),
-          Positioned(left: 18 + pad.left, bottom: 12, child: IgnorePointer(child: HealthPanel(hp: 100, name: widget.playerName))),
+          Positioned(left: 18 + pad.left, bottom: 12, child: IgnorePointer(child: HealthPanel(
+                hp: _s != null && _s!.mode == GameMode.hp ? (_s!.me?.hp ?? 100) : 100,
+                name: _s != null && _s!.mode == GameMode.hits ? '${widget.playerName} · ${_s!.me?.hits ?? 0}/${_s!.target}' : widget.playerName,
+              ))),
           Positioned(
             left: 18 + pad.left,
             bottom: 60,
@@ -567,6 +716,28 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             child: HudButton(size: 46, onTap: _nextWeapon, child: const Icon(Icons.swap_horiz, color: kHudWhite, size: 22)),
           ),
 
+          if (_hurtT < 1)
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    radius: 1.0,
+                    colors: [const Color(0x00FF0000), Color.fromRGBO(200, 0, 0, 0.55 * (1 - _hurtT))],
+                    stops: const [0.45, 1],
+                  ),
+                ),
+              ),
+            ),
+          if (_s != null && _s!.state == 'playing' && _s!.me?.alive == false)
+            Container(
+              color: const Color(0x99300000),
+              alignment: Alignment.center,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('ELIMINATED', style: teko(64, color: kHudRed)),
+                Text('חוזר למשחק בעוד ${math.max(0, ((_s!.me!.respawnAt - DateTime.now().millisecondsSinceEpoch) / 1000).ceil())}', style: rubik(18)),
+              ]),
+            ),
+          if (_s != null && _s!.state == 'ended') _EndOverlay(session: _s!),
           if (_error != null || cam == null)
             Container(
               color: Colors.black87,
@@ -631,4 +802,94 @@ class _ScopePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+
+/// Top-right live score in a match.
+class _ScoreBoard extends StatelessWidget {
+  final MatchSession session;
+  const _ScoreBoard({required this.session});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    if (s.teams) {
+      int sum(String t) => s.players.values.where((p) => p.team == t).fold(0, (a, p) => a + p.score(s.mode));
+      return Text.rich(
+        TextSpan(children: [
+          TextSpan(text: '${sum('A')}', style: teko(30, color: kHudRed)),
+          TextSpan(text: '  :  ', style: teko(24, color: kHudDim)),
+          TextSpan(text: '${sum('B')}', style: teko(30, color: const Color(0xFF3D8BFF))),
+          TextSpan(text: '   / ${s.target}', style: teko(18, color: kHudDim, w: FontWeight.w500)),
+        ]),
+        textDirection: TextDirection.ltr,
+      );
+    }
+    final list = s.players.values.toList()..sort((a, b) => b.score(s.mode).compareTo(a.score(s.mode)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final p in list.take(4))
+          Text.rich(
+            TextSpan(children: [
+              TextSpan(text: p.name, style: rubik(14, color: p.id == s.myId ? kHudGold : kHudWhite)),
+              TextSpan(text: '  ${p.score(s.mode)}', style: teko(22, color: p.id == s.myId ? kHudGold : kHudWhite)),
+            ]),
+          ),
+        Text('יעד: ${s.target}', style: rubik(12, color: kHudDim, w: FontWeight.w400)),
+      ],
+    );
+  }
+}
+
+class _EndOverlay extends StatelessWidget {
+  final MatchSession session;
+  const _EndOverlay({required this.session});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    final w = s.winner;
+    final me = s.me;
+    final won = w != null && (w == s.myId || (s.teams && me != null && w == me.team));
+    final title = won ? 'VICTORY' : 'DEFEAT';
+    final who = w == null
+        ? ''
+        : s.teams
+            ? (w == 'A' ? 'האדומים ניצחו' : 'הכחולים ניצחו')
+            : '${s.players[w]?.name ?? ''} ניצח';
+    final list = s.players.values.toList()..sort((a, b) => b.score(s.mode).compareTo(a.score(s.mode)));
+    return Container(
+      color: const Color(0xDD000000),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title, style: teko(80, color: won ? kHudGold : kHudRed)),
+          Text(who, style: rubik(20)),
+          const SizedBox(height: 12),
+          for (final p in list.take(6))
+            Text('${p.name}   פגיעות ${p.hits}   חיסולים ${p.kills}   מוות ${p.deaths}', style: rubik(15, color: p.id == s.myId ? kHudGold : kHudWhite, w: FontWeight.w400)),
+          const SizedBox(height: 16),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (s.isHost)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: FilledButton(onPressed: s.start, child: const Text('משחק חוזר')),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: OutlinedButton(
+                onPressed: () {
+                  if (s.isHost) s.backToLobby();
+                  Navigator.of(context).pop();
+                },
+                child: const Text('חזרה לחדר'),
+              ),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
 }

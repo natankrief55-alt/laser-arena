@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'game_screen.dart';
+import 'match.dart';
+import 'room_screen.dart';
 import 'main.dart';
 import 'weapons.dart';
 
@@ -45,7 +47,90 @@ class _LobbyScreenState extends State<LobbyScreen> {
     ));
   }
 
-  void _soon() => setState(() => _msg = 'משחק מרובה משתתפים מגיע בשלב הבא 🔥');
+  bool _busy = false;
+
+  bool _checkName() {
+    if (_name.text.trim().isEmpty) {
+      setState(() => _msg = 'צריך לכתוב שם');
+      return false;
+    }
+    _save();
+    return true;
+  }
+
+  Future<void> _run(Future<MatchSession?> Function() f, String failMsg) async {
+    setState(() {
+      _busy = true;
+      _msg = 'מתחבר…';
+    });
+    try {
+      final s = await f().timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      if (s == null) {
+        setState(() => _msg = failMsg);
+      } else {
+        setState(() => _msg = '');
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoomScreen(session: s)));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _msg = 'בעיית חיבור לשרת. בדוק אינטרנט ונסה שוב.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _create() {
+    if (!_checkName() || _busy) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      builder: (ctx) => SingleChildScrollView(
+        child: CreateRoomSheet(onCreate: (mode, target, teams) {
+          Navigator.of(ctx).pop();
+          _run(() => MatchSession.create(name: _name.text.trim(), color: _color, mode: mode, target: target, teams: teams), 'לא הצלחתי ליצור חדר');
+        }),
+      ),
+    );
+  }
+
+  void _join() {
+    if (!_checkName() || _busy) return;
+    final codeCtl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('הצטרפות לחדר'),
+          content: TextField(
+            controller: codeCtl,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 32, letterSpacing: 8),
+            decoration: const InputDecoration(hintText: '0000', counterText: ''),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('ביטול')),
+            FilledButton(
+              onPressed: () {
+                final c = codeCtl.text.trim();
+                Navigator.of(ctx).pop();
+                if (c.length != 4) {
+                  setState(() => _msg = 'קוד חדר הוא 4 ספרות');
+                  return;
+                }
+                _run(() => MatchSession.join(code: c, name: _name.text.trim(), color: _color), 'לא נמצא חדר עם הקוד $c');
+              },
+              child: const Text('הצטרפות'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -115,9 +200,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
                         _card([
                           _bigButton('אימון לבד', AppColors.acc, Colors.black, _training),
                           const SizedBox(height: 10),
-                          _bigButton('יצירת חדר', AppColors.hot, Colors.white, _soon),
+                          _bigButton('יצירת חדר', AppColors.hot, Colors.white, _create),
                           const SizedBox(height: 10),
-                          _bigButton('הצטרפות עם קוד', AppColors.line, Colors.white, _soon),
+                          _bigButton('הצטרפות עם קוד', AppColors.line, Colors.white, _join),
                         ]),
                         const SizedBox(height: 10),
                         Text(_msg, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.hot, fontWeight: FontWeight.bold)),

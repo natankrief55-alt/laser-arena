@@ -1,0 +1,350 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'firebase_config.dart';
+import 'weapons.dart';
+
+/// Connection to Firebase + this device's player id.
+class Net {
+  static bool _ready = false;
+  static late FirebaseDatabase db;
+  static late String myId;
+
+  static Future<void> init() async {
+    if (_ready) return;
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: firebaseOptions);
+    }
+    db = FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: firebaseOptions.databaseURL);
+    final p = await SharedPreferences.getInstance();
+    var id = p.getString('pid');
+    if (id == null) {
+      final r = math.Random();
+      id = List.generate(12, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[r.nextInt(36)]).join();
+      await p.setString('pid', id);
+    }
+    myId = id;
+    _ready = true;
+  }
+}
+
+enum GameMode { hits, hp }
+
+extension GameModeInfo on GameMode {
+  String get title => switch (this) {
+        GameMode.hits => 'פגיעות',
+        GameMode.hp => 'חיים ונזק',
+      };
+  String goal(int target) => switch (this) {
+        GameMode.hits => 'הראשון שפוגע $target פעמים מנצח',
+        GameMode.hp => '100 חיים, נזק לפי ראש/גוף/רגל. הראשון ל-$target חיסולים מנצח',
+      };
+}
+
+class PlayerState {
+  final String id;
+  final String name;
+  final int color;
+  final String team;
+  final double hp;
+  final int hits, kills, deaths, hitsTaken;
+  final bool alive, online;
+  final int respawnAt;
+
+  PlayerState({
+    required this.id,
+    required this.name,
+    required this.color,
+    required this.team,
+    required this.hp,
+    required this.hits,
+    required this.kills,
+    required this.deaths,
+    required this.hitsTaken,
+    required this.alive,
+    required this.online,
+    required this.respawnAt,
+  });
+
+  factory PlayerState.fromMap(String id, Map m) => PlayerState(
+        id: id,
+        name: (m['name'] ?? 'שחקן').toString(),
+        color: ((m['color'] ?? 0) as num).toInt().clamp(0, shirtColors.length - 1),
+        team: m['team'] == 'B' ? 'B' : 'A',
+        hp: ((m['hp'] ?? 100) as num).toDouble(),
+        hits: ((m['hits'] ?? 0) as num).toInt(),
+        kills: ((m['kills'] ?? 0) as num).toInt(),
+        deaths: ((m['deaths'] ?? 0) as num).toInt(),
+        hitsTaken: ((m['hitsTaken'] ?? 0) as num).toInt(),
+        alive: m['alive'] != false,
+        online: m['online'] != false,
+        respawnAt: ((m['respawnAt'] ?? 0) as num).toInt(),
+      );
+
+  /// The number that wins the game in the current mode.
+  int score(GameMode mode) => mode == GameMode.hits ? hits : kills;
+}
+
+class MatchEvent {
+  final String from, to, zone, weapon;
+  final int dmg;
+  final bool kill;
+  MatchEvent(this.from, this.to, this.zone, this.weapon, this.dmg, this.kill);
+}
+
+/// One room: lobby, live game state and the hit protocol.
+class MatchSession extends ChangeNotifier {
+  final String code;
+  final DatabaseReference room;
+  Map<String, PlayerState> players = {};
+  String hostId = '';
+  GameMode mode = GameMode.hits;
+  int target = 10;
+  bool teams = false;
+  String state = 'lobby';
+  String? winner; // player id or 'A'/'B'
+  bool closed = false;
+
+  final _events = StreamController<MatchEvent>.broadcast();
+  Stream<MatchEvent> get events => _events.stream;
+  StreamSubscription? _roomSub, _evSub;
+  final int _joinedAt = DateTime.now().millisecondsSinceEpoch;
+
+  MatchSession._(this.code) : room = Net.db.ref('rooms/$code');
+
+  String get myId => Net.myId;
+  bool get isHost => hostId == myId;
+  PlayerState? get me => players[myId];
+
+  static Map<String, Object?> _freshPlayer(String name, int color, String team) => {
+        'name': name,
+        'color': color,
+        'team': team,
+        'hp': 100,
+        'hits': 0,
+        'kills': 0,
+        'deaths': 0,
+        'hitsTaken': 0,
+        'alive': true,
+        'online': true,
+        'respawnAt': 0,
+      };
+
+  static Future<MatchSession> create({
+    required String name,
+    required int color,
+    required GameMode mode,
+    required int target,
+    required bool teams,
+  }) async {
+    await Net.init();
+    final r = math.Random();
+    String code;
+    for (var tries = 0;; tries++) {
+      code = (1000 + r.nextInt(9000)).toString();
+      final snap = await Net.db.ref('rooms/$code/state').get();
+      if (!snap.exists || tries > 8) break;
+    }
+    final s = MatchSession._(code);
+    await s.room.set({
+      'hostId': Net.myId,
+      'mode': mode.name,
+      'target': target,
+      'teams': teams,
+      'state': 'lobby',
+      'createdAt': ServerValue.timestamp,
+      'players': {Net.myId: _freshPlayer(name, color, 'A')},
+    });
+    await s._connect();
+    return s;
+  }
+
+  /// Returns null if the room doesn't exist.
+  static Future<MatchSession?> join({required String code, required String name, required int color}) async {
+    await Net.init();
+    final snap = await Net.db.ref('rooms/$code').get();
+    if (!snap.exists) return null;
+    final s = MatchSession._(code);
+    final data = Map.from(snap.value as Map);
+    final ps = data['players'] is Map ? Map.from(data['players'] as Map) : {};
+    final a = ps.values.where((p) => p is Map && p['team'] != 'B').length;
+    final b = ps.length - a;
+    final existing = ps[Net.myId];
+    if (existing is Map) {
+      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true});
+    } else {
+      await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
+    }
+    await s._connect();
+    return s;
+  }
+
+  Future<void> _connect() async {
+    final meRef = room.child('players/${Net.myId}');
+    await meRef.child('online').onDisconnect().set(false);
+    _roomSub = room.onValue.listen((e) {
+      final v = e.snapshot.value;
+      if (v is! Map) {
+        closed = true;
+        notifyListeners();
+        return;
+      }
+      hostId = (v['hostId'] ?? '').toString();
+      mode = v['mode'] == 'hp' ? GameMode.hp : GameMode.hits;
+      target = ((v['target'] ?? 10) as num).toInt();
+      teams = v['teams'] == true;
+      state = (v['state'] ?? 'lobby').toString();
+      winner = v['winner']?.toString();
+      final ps = <String, PlayerState>{};
+      if (v['players'] is Map) {
+        (v['players'] as Map).forEach((k, p) {
+          if (p is Map) ps[k.toString()] = PlayerState.fromMap(k.toString(), p);
+        });
+      }
+      players = ps;
+      notifyListeners();
+    });
+    _evSub = room.child('events').orderByChild('ts').startAt(_joinedAt).onChildAdded.listen((e) {
+      final v = e.snapshot.value;
+      if (v is! Map) return;
+      _events.add(MatchEvent(
+        (v['from'] ?? '').toString(),
+        (v['to'] ?? '').toString(),
+        (v['zone'] ?? '').toString(),
+        (v['w'] ?? '').toString(),
+        ((v['dmg'] ?? 0) as num).toInt(),
+        v['kill'] == true,
+      ));
+    });
+  }
+
+  Future<void> setTeam(String team) => room.child('players/$myId/team').set(team);
+  Future<void> setRules({GameMode? mode, int? target, bool? teams}) => room.update({
+        if (mode != null) 'mode': mode.name,
+        if (target != null) 'target': target,
+        if (teams != null) 'teams': teams,
+      });
+
+  Future<void> start() async {
+    final upd = <String, Object?>{'state': 'playing', 'winner': null, 'events': null, 'startedAt': ServerValue.timestamp};
+    for (final id in players.keys) {
+      upd['players/$id/hp'] = 100;
+      upd['players/$id/hits'] = 0;
+      upd['players/$id/kills'] = 0;
+      upd['players/$id/deaths'] = 0;
+      upd['players/$id/hitsTaken'] = 0;
+      upd['players/$id/alive'] = true;
+      upd['players/$id/respawnAt'] = 0;
+    }
+    await room.update(upd);
+  }
+
+  Future<void> backToLobby() => room.update({'state': 'lobby', 'winner': null});
+
+  /// Shooter-side hit. Returns true if the shot killed the target.
+  Future<bool> hit({required String to, required HitZone zone, required int damage, required String weapon}) async {
+    final mine = me, t = players[to];
+    if (state != 'playing' || mine == null || t == null || !mine.alive || !t.alive || to == myId) return false;
+    if (teams && mine.team == t.team) return false;
+    var kill = false;
+    if (mode == GameMode.hp) {
+      final res = await room.child('players/$to').runTransaction((v) {
+        if (v is! Map) return Transaction.abort();
+        final m = Map<String, Object?>.from(v);
+        if (m['alive'] == false) return Transaction.abort();
+        var hp = ((m['hp'] ?? 100) as num).toDouble() - damage;
+        m['hitsTaken'] = ((m['hitsTaken'] ?? 0) as num).toInt() + 1;
+        if (hp <= 0) {
+          hp = 0;
+          m['alive'] = false;
+          m['deaths'] = ((m['deaths'] ?? 0) as num).toInt() + 1;
+          m['respawnAt'] = DateTime.now().millisecondsSinceEpoch + 5000;
+        }
+        m['hp'] = hp;
+        return Transaction.success(m);
+      });
+      if (!res.committed) return false;
+      final after = res.snapshot.value;
+      kill = after is Map && after['alive'] == false && ((after['hp'] ?? 1) as num) <= 0;
+      await room.child('players/$myId/hits').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + 1));
+      if (kill) {
+        await room.child('players/$myId/kills').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + 1));
+      }
+    } else {
+      await room.child('players/$myId/hits').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + 1));
+      await room.child('players/$to/hitsTaken').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + 1));
+    }
+    await room.child('events').push().set({
+      'from': myId,
+      'to': to,
+      'zone': zone.name,
+      'dmg': damage,
+      'w': weapon,
+      'kill': kill,
+      'ts': ServerValue.timestamp,
+    });
+    await _checkWin();
+    return kill;
+  }
+
+  Future<void> _checkWin() async {
+    final snap = await room.child('players').get();
+    if (snap.value is! Map) return;
+    final ps = <String, PlayerState>{};
+    (snap.value as Map).forEach((k, p) {
+      if (p is Map) ps[k.toString()] = PlayerState.fromMap(k.toString(), p);
+    });
+    String? w;
+    if (teams) {
+      for (final team in const ['A', 'B']) {
+        final sum = ps.values.where((p) => p.team == team).fold<int>(0, (a, p) => a + p.score(mode));
+        if (sum >= target) w = team;
+      }
+    } else {
+      for (final p in ps.values) {
+        if (p.score(mode) >= target) w = p.id;
+      }
+    }
+    if (w == null) return;
+    final res = await room.child('winner').runTransaction((v) => v == null ? Transaction.success(w) : Transaction.abort());
+    if (res.committed) await room.child('state').set('ended');
+  }
+
+  /// Bring me back after the respawn timer.
+  Future<void> respawnIfDue() async {
+    final m = me;
+    if (m == null || m.alive || state != 'playing') return;
+    if (DateTime.now().millisecondsSinceEpoch >= m.respawnAt) {
+      await room.child('players/$myId').update({'hp': 100, 'alive': true});
+    }
+  }
+
+  Future<void> leave() async {
+    _roomSub?.cancel();
+    _evSub?.cancel();
+    try {
+      if (isHost && players.length <= 1) {
+        await room.remove();
+      } else {
+        await room.child('players/$myId').remove();
+        if (isHost) {
+          final next = players.keys.firstWhere((k) => k != myId, orElse: () => '');
+          if (next.isNotEmpty) await room.child('hostId').set(next);
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _roomSub?.cancel();
+    _evSub?.cancel();
+    _events.close();
+    super.dispose();
+  }
+}
