@@ -52,6 +52,21 @@ jobs:
             tail -4 $f
           done
 
+      - name: Crash reporter + no code shrinking
+        run: |
+          D=android/app/src/main/kotlin/com/laserarena/laser_arena
+          mkdir -p $D
+          rm -f $D/MainActivity.java android/app/src/main/java/com/laserarena/laser_arena/MainActivity.java
+          cp ci/android/CrashApp.kt ci/android/MainActivity.kt $D/
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:name="${applicationName}"#android:name=".CrashApp"#' $M
+          grep -n 'CrashApp' $M
+          F=android/app/build.gradle.kts
+          if [ -f $F ]; then
+            grep -q 'isMinifyEnabled' $F || sed -i 's#signingConfig = signingConfigs.getByName("debug")#signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false#' $F
+            grep -n -A3 'buildTypes' $F
+          fi
+
       - name: Stable signing key (so updates install over the old version)
         run: |
           mkdir -p ~/.android
