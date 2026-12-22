@@ -3,34 +3,72 @@ import 'package:flutter/material.dart';
 class Weapon {
   final String id;
   final String name;
+  final String code; // short HUD label
   final int damage;
   final int fireMs;
   final int mag;
+  final int reserve;
   final int reloadMs;
   final bool auto;
   final bool closeRange;
-  final bool scope;
-  final Color glow;
+  final double adsZoom;
+
+  // sprite layout (from the Blender render, 16:9 frame)
+  final double spriteWidth; // fraction of screen width
+  final double aspect; // sprite width / height
+  final double muzzleY; // muzzle height as fraction of sprite height
+  final double flashSize; // flash size relative to sprite height
+  final double recoilKick; // how far the gun jumps back
+  final double recoilRot; // muzzle climb (radians)
+  final int recoilMs;
+  final bool shotgunShell;
 
   const Weapon({
     required this.id,
     required this.name,
+    required this.code,
     required this.damage,
     required this.fireMs,
     required this.mag,
+    required this.reserve,
     required this.reloadMs,
-    required this.glow,
+    required this.spriteWidth,
+    required this.aspect,
+    required this.muzzleY,
+    required this.flashSize,
+    required this.recoilKick,
+    required this.recoilRot,
+    required this.recoilMs,
     this.auto = false,
     this.closeRange = false,
-    this.scope = false,
+    this.adsZoom = 1.6,
+    this.shotgunShell = false,
   });
+
+  String get sprite => 'assets/weapons/$id.png';
 }
 
 const weapons = <Weapon>[
-  Weapon(id: 'pistol', name: 'אקדח', damage: 20, fireMs: 280, mag: 12, reloadMs: 1200, glow: Color(0xFF00E5FF)),
-  Weapon(id: 'rifle', name: 'רובה', damage: 12, fireMs: 110, mag: 30, reloadMs: 2000, glow: Color(0xFF00E5FF), auto: true),
-  Weapon(id: 'shotgun', name: 'שוטגן', damage: 50, fireMs: 850, mag: 6, reloadMs: 2400, glow: Color(0xFFFFB02E), closeRange: true),
-  Weapon(id: 'sniper', name: 'צלף', damage: 95, fireMs: 1400, mag: 5, reloadMs: 2600, glow: Color(0xFF3CFF8F), scope: true),
+  Weapon(
+    id: 'pistol', name: 'אקדח', code: 'P-17', damage: 20, fireMs: 230, mag: 15, reserve: 60, reloadMs: 1300,
+    spriteWidth: 0.382, aspect: 1.6747, muzzleY: 0.2507, flashSize: 0.75,
+    recoilKick: 0.06, recoilRot: 0.10, recoilMs: 150, adsZoom: 1.4,
+  ),
+  Weapon(
+    id: 'rifle', name: 'רובה סער', code: 'M4', damage: 14, fireMs: 105, mag: 30, reserve: 120, reloadMs: 2100,
+    spriteWidth: 0.4391, aspect: 1.9582, muzzleY: 0.2305, flashSize: 0.7,
+    recoilKick: 0.035, recoilRot: 0.045, recoilMs: 95, auto: true, adsZoom: 1.8,
+  ),
+  Weapon(
+    id: 'shotgun', name: 'שוטגן', code: 'R-870', damage: 55, fireMs: 900, mag: 6, reserve: 24, reloadMs: 2600,
+    spriteWidth: 0.4461, aspect: 2.0839, muzzleY: 0.0633, flashSize: 1.15,
+    recoilKick: 0.09, recoilRot: 0.16, recoilMs: 380, closeRange: true, adsZoom: 1.3, shotgunShell: true,
+  ),
+  Weapon(
+    id: 'sniper', name: 'צלף', code: 'AWR', damage: 100, fireMs: 1500, mag: 5, reserve: 20, reloadMs: 2900,
+    spriteWidth: 0.4555, aspect: 2.0601, muzzleY: 0.1413, flashSize: 1.1,
+    recoilKick: 0.08, recoilRot: 0.2, recoilMs: 480, adsZoom: 4.0,
+  ),
 ];
 
 /// Shirt colors players pick so a hit can be matched to the right player.

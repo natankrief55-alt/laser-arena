@@ -1,0 +1,3 @@
+Weapon models: "Ultimate Gun Pack" by Quaternius (quaternius.com), CC0 1.0 Public Domain.
+Rendered to sprites with Blender (render script: ci/render_guns.py).
+Fonts: Rubik and Teko, SIL Open Font License (see assets/fonts/OFL-*.txt).

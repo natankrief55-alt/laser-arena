@@ -4,13 +4,16 @@ import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import 'main.dart';
+import 'hud.dart';
+import 'motion.dart';
 import 'painters.dart';
 import 'sfx.dart';
+import 'weapon_view.dart';
 import 'weapons.dart';
 
 /// One detected person in camera-image coordinates.
@@ -29,7 +32,7 @@ class GameScreen extends StatefulWidget {
   State<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
+class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   // camera + detection
   CameraController? _cam;
   String? _error;
@@ -42,23 +45,31 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Size _imgSize = Size.zero;
   double _maxZoom = 1;
 
+  // sensors + weapon animation
+  final _motion = Motion();
+  final _wc = WeaponController();
+  late final Ticker _ticker;
+  Duration _lastTick = Duration.zero;
+  final _rng = math.Random();
+
   // weapon state
   int _wep = 0;
   late final Map<String, int> _ammo = {for (final w in weapons) w.id: w.mag};
+  late final Map<String, int> _reserve = {for (final w in weapons) w.id: w.reserve};
   bool _reloading = false;
   bool _firing = false;
-  bool _zoomed = false;
+  bool _ads = false;
   DateTime _lastShot = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _autoTimer;
 
   // feedback
-  bool _recoil = false;
-  bool _muzzle = false;
-  int _hitMarkKey = 0;
-  bool _hitMarkOn = false;
-  bool _hitMarkKill = false;
-  String _status = '';
-  Timer? _statusTimer;
+  double _spread = 0; // crosshair bloom px
+  Offset _shake = Offset.zero;
+  double _shakeAmt = 0;
+  double _hitT = 1; // hit marker progress 0..1
+  bool _hitKill = false;
+  String _banner = '';
+  Timer? _bannerTimer;
 
   // training stats
   int _shots = 0, _hits = 0, _heads = 0;
@@ -71,14 +82,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
     Sfx.instance.init();
+    _motion.start();
+    _ticker = createTicker(_tick)..start();
     _startCamera();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _ticker.dispose();
     _autoTimer?.cancel();
-    _statusTimer?.cancel();
+    _bannerTimer?.cancel();
+    _motion.dispose();
     _stopCamera();
     _detector.close();
     WakelockPlus.disable();
@@ -94,13 +109,25 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _tick(Duration now) {
+    final dt = math.min(0.05, (now - _lastTick).inMicroseconds / 1e6);
+    _lastTick = now;
+    _spread = math.max(0, _spread - dt * 60);
+    _shakeAmt = math.max(0, _shakeAmt - dt * 40);
+    _shake = _shakeAmt > 0.1
+        ? Offset((_rng.nextDouble() - 0.5) * _shakeAmt, (_rng.nextDouble() - 0.5) * _shakeAmt)
+        : Offset.zero;
+    if (_hitT < 1) _hitT = math.min(1, _hitT + dt / 0.3);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _startCamera() async {
     try {
       final cams = await availableCameras();
       final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
       final ctrl = CameraController(
         back,
-        ResolutionPreset.medium,
+        ResolutionPreset.high,
         enableAudio: false,
         imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
       );
@@ -159,12 +186,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         final t = _targetFromPose(pose);
         if (t != null) targets.add(t);
       }
-      if (mounted) {
-        setState(() {
-          _targets = targets;
-          _imgSize = upright;
-        });
-      }
+      _targets = targets;
+      _imgSize = upright;
     } catch (_) {
       // a dropped frame is fine
     } finally {
@@ -212,7 +235,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       maxY = math.max(maxY, l.y);
     }
     final w = maxX - minX, h = maxY - minY;
-    // landmarks sit inside the silhouette, so pad the box outward
     final body = Rect.fromLTRB(minX - w * 0.15, minY - h * 0.12, maxX + w * 0.15, maxY + h * 0.05);
 
     final headTypes = [
@@ -234,8 +256,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     return Target(body, headRect);
   }
 
-  /// The person under the crosshair. The crosshair is the screen centre, and
-  /// the preview is a centred "cover" crop, so it is also the image centre.
+  /// The person under the crosshair (screen centre = image centre).
   ({Target t, bool head})? _aimed() {
     if (_imgSize.isEmpty) return null;
     final c = Offset(_imgSize.width / 2, _imgSize.height / 2);
@@ -254,7 +275,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _shoot();
     _autoTimer?.cancel();
     if (weapon.auto) {
-      _autoTimer = Timer.periodic(const Duration(milliseconds: 25), (_) {
+      _autoTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
         if (_firing) _shoot();
       });
     }
@@ -283,95 +304,85 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     } else {
       HapticFeedback.mediumImpact();
     }
-    _kick();
+    _wc.fire();
+    _spread = math.min(28, _spread + (_ads ? 4 : 9) * (w.damage >= 50 ? 2 : 1));
+    _shakeAmt = math.min(14, _shakeAmt + w.recoilKick * 90);
 
     final aim = _aimed();
     if (aim != null) {
       final size = aim.t.body.height / _imgSize.height;
       if (w.closeRange && size < 0.35) {
-        _say('רחוק מדי לשוטגן');
+        _say('OUT OF RANGE', kHudDim);
       } else {
         _hits++;
         if (aim.head) _heads++;
         final dmg = w.damage * (aim.head ? 2 : 1);
         final kill = dmg >= 100;
         _hitMarker(kill);
-        _say(aim.head ? 'ראש! 💥 $dmg' : 'פגיעה $dmg');
+        if (aim.head) {
+          _say('HEADSHOT  $dmg', kHudRed);
+        } else if (kill) {
+          _say('ELIMINATED', kHudRed);
+        }
       }
     }
     if (_ammo[w.id] == 0) {
       Future.delayed(const Duration(milliseconds: 250), _reload);
     }
-    setState(() {});
-  }
-
-  void _kick() {
-    setState(() {
-      _recoil = true;
-      _muzzle = true;
-    });
-    Future.delayed(const Duration(milliseconds: 60), () {
-      if (mounted) setState(() => _muzzle = false);
-    });
-    Future.delayed(const Duration(milliseconds: 80), () {
-      if (mounted) setState(() => _recoil = false);
-    });
   }
 
   void _reload() {
     final w = weapon;
-    if (_reloading || _ammo[w.id] == w.mag) return;
-    _setZoom(false);
-    setState(() => _reloading = true);
+    if (_reloading || _ammo[w.id] == w.mag || (_reserve[w.id] ?? 0) <= 0) return;
+    _stopFire();
+    _setAds(false);
+    _reloading = true;
+    _wc.setReloading(true, w.reloadMs);
     Sfx.instance.play('reload');
-    _say('טוען…');
     Future.delayed(Duration(milliseconds: w.reloadMs), () {
       if (!mounted) return;
-      setState(() {
-        _ammo[w.id] = w.mag;
-        _reloading = false;
-      });
+      final need = w.mag - _ammo[w.id]!;
+      final take = math.min(need, _reserve[w.id]!);
+      _ammo[w.id] = _ammo[w.id]! + take;
+      _reserve[w.id] = _reserve[w.id]! - take;
+      _reloading = false;
+      _wc.setReloading(false, w.reloadMs);
     });
   }
 
   void _setWeapon(int i) {
     if (_reloading || i == _wep) return;
     _stopFire();
-    _setZoom(false);
+    _setAds(false);
     HapticFeedback.selectionClick();
+    Sfx.instance.play('reload', volume: .4);
     setState(() => _wep = i);
   }
 
-  Future<void> _setZoom(bool on) async {
-    final z = on && weapon.scope;
-    if (z == _zoomed) return;
-    setState(() => _zoomed = z);
+  Future<void> _setAds(bool on) async {
+    if (on == _ads) return;
+    _ads = on;
+    _wc.setAds(on);
     try {
-      await _cam?.setZoomLevel(z ? math.min(_maxZoom, 3.0) : 1.0);
+      await _cam?.setZoomLevel(on ? math.min(_maxZoom, weapon.adsZoom) : 1.0);
     } catch (_) {}
   }
 
   void _hitMarker(bool kill) {
     Sfx.instance.play(kill ? 'kill' : 'hit');
     if (kill) HapticFeedback.heavyImpact();
-    setState(() {
-      _hitMarkKey++;
-      _hitMarkOn = true;
-      _hitMarkKill = kill;
-    });
-    final k = _hitMarkKey;
-    Future.delayed(const Duration(milliseconds: 280), () {
-      if (mounted && k == _hitMarkKey) setState(() => _hitMarkOn = false);
-    });
+    _hitT = 0;
+    _hitKill = kill;
   }
 
-  void _say(String s) {
-    _statusTimer?.cancel();
-    setState(() => _status = s);
-    _statusTimer = Timer(const Duration(milliseconds: 1100), () {
-      if (mounted) setState(() => _status = '');
-    });
+  void _say(String s, Color c) {
+    _bannerTimer?.cancel();
+    _banner = s;
+    _bannerColor = c;
+    _bannerTimer = Timer(const Duration(milliseconds: 1100), () => _banner = '');
   }
+
+  Color _bannerColor = kHudWhite;
 
   // ---------------- UI ----------------
 
@@ -379,135 +390,216 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final cam = _cam;
     final aim = _aimed();
+    final size = MediaQuery.of(context).size;
+    final sniperScope = _ads && weapon.id == 'sniper';
+
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
         fit: StackFit.expand,
         children: [
-          if (cam != null && cam.value.isInitialized)
-            ClipRect(
-              child: FittedBox(
-                fit: BoxFit.cover,
-                child: SizedBox(
-                  width: math.max(cam.value.previewSize!.width, cam.value.previewSize!.height),
-                  height: math.min(cam.value.previewSize!.width, cam.value.previewSize!.height),
-                  child: CameraPreview(cam),
+          // camera with recoil shake
+          Transform.translate(
+            offset: _shake,
+            child: Stack(fit: StackFit.expand, children: [
+              if (cam != null && cam.value.isInitialized)
+                ClipRect(
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                      width: math.max(cam.value.previewSize!.width, cam.value.previewSize!.height),
+                      height: math.min(cam.value.previewSize!.width, cam.value.previewSize!.height),
+                      child: CameraPreview(cam),
+                    ),
+                  ),
+                ),
+              if (cam != null)
+                CustomPaint(
+                  painter: TargetsPainter(
+                    people: _targets.map((t) => t.body).toList(),
+                    locked: aim?.t.body,
+                    imageSize: _imgSize,
+                  ),
+                ),
+            ]),
+          ),
+
+          // cinematic vignette
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  radius: 1.1,
+                  colors: [Color(0x00000000), Color(0x00000000), Color(0x88000000)],
+                  stops: [0, 0.6, 1],
                 ),
               ),
             ),
-          if (cam != null)
-            CustomPaint(painter: TargetsPainter(
-              people: _targets.map((t) => t.body).toList(),
-              locked: aim?.t.body,
-              imageSize: _imgSize,
-            )),
-          if (_zoomed) const _ScopeOverlay(),
+          ),
 
-          // crosshair
-          Center(
-            child: AnimatedScale(
-              scale: _recoil ? 1.35 : 1,
-              duration: const Duration(milliseconds: 60),
-              child: CustomPaint(size: const Size(64, 64), painter: CrosshairPainter(aim != null)),
+          // weapon
+          if (!sniperScope)
+            IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
+          if (sniperScope) const IgnorePointer(child: _SniperScope()),
+
+          // level line + crosshair
+          IgnorePointer(
+            child: ListenableBuilder(
+              listenable: _motion,
+              builder: (_, __) => CustomPaint(size: size, painter: LevelPainter(_motion.roll)),
             ),
           ),
-          if (_hitMarkOn)
-            Center(child: CustomPaint(size: const Size(54, 54), painter: HitMarkerPainter(_hitMarkKill ? AppColors.hot : Colors.white))),
+          if (!sniperScope)
+            Center(
+              child: CustomPaint(
+                size: const Size(120, 120),
+                painter: CrosshairPainter(spread: _spread, locked: aim != null, ads: _ads),
+              ),
+            ),
+          if (_hitT < 1)
+            Center(child: CustomPaint(size: const Size(60, 60), painter: HitMarkerPainter(_hitKill ? kHudRed : kHudWhite, _hitT))),
+          if (_banner.isNotEmpty)
+            Align(alignment: const Alignment(0, 0.28), child: Text(_banner, style: teko(34, color: _bannerColor))),
 
-          // gun
+          // ---------- HUD ----------
+          // compass
           Positioned(
-            right: 24,
-            bottom: 0,
-            width: math.min(MediaQuery.of(context).size.width * 0.38, 320),
-            child: AnimatedSlide(
-              offset: _reloading ? const Offset(0, 0.55) : (_recoil ? const Offset(0.03, 0.07) : Offset.zero),
-              duration: Duration(milliseconds: _reloading ? 250 : 60),
-              child: AnimatedRotation(
-                turns: _reloading ? 0.05 : (_recoil ? -0.012 : 0),
-                duration: Duration(milliseconds: _reloading ? 250 : 60),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    AspectRatio(aspectRatio: 300 / 260, child: CustomPaint(painter: GunPainter(weapon.id, weapon.glow))),
-                    if (_muzzle)
-                      Positioned(
-                        left: -40,
-                        top: 10,
-                        child: Container(
-                          width: 90,
-                          height: 90,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: RadialGradient(colors: [Colors.white, weapon.glow, weapon.glow.withValues(alpha: 0)]),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+            top: 10,
+            left: size.width * 0.3,
+            right: size.width * 0.3,
+            height: 40,
+            child: IgnorePointer(
+              child: ListenableBuilder(
+                listenable: _motion,
+                builder: (_, __) => _motion.hasCompass
+                    ? CustomPaint(painter: CompassPainter(_motion.heading))
+                    : const SizedBox.shrink(),
               ),
             ),
           ),
-
-          // HUD top
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          // training score
+          Positioned(
+            top: 12,
+            right: 20,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(6)),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 textDirection: TextDirection.ltr,
                 children: [
-                  _healthBar(),
-                  const Spacer(),
-                  _pill('אימון · פגיעות $_hits/$_shots · ראש $_heads'),
-                  const Spacer(),
-                  _ammoBox(),
+                  Text('HITS ', style: teko(20, color: kHudDim, w: FontWeight.w500)),
+                  Text('$_hits/$_shots', style: teko(24)),
+                  Text('   HS ', style: teko(20, color: kHudDim, w: FontWeight.w500)),
+                  Text('$_heads', style: teko(24, color: kHudRed)),
                 ],
               ),
             ),
           ),
-          if (_status.isNotEmpty)
-            Align(alignment: const Alignment(0, 0.3), child: _pill(_status)),
-
-          // controls
-          Positioned(left: 24, bottom: 110, child: _fireButton(84)),
-          Positioned(right: 24, bottom: 110, child: _fireButton(96)),
-          Positioned(right: 140, bottom: 150, child: _roundButton(Icons.refresh, _reload)),
-          if (weapon.scope)
-            Positioned(right: 36, bottom: 230, child: _roundButton(Icons.center_focus_strong, () => _setZoom(!_zoomed))),
+          // exit
           Positioned(
-            top: 8,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 44),
-                  child: _roundButton(Icons.close, () => Navigator.of(context).pop(), size: 46),
-                ),
+            top: 12,
+            left: 20,
+            child: HudButton(
+              size: 44,
+              onTap: () => Navigator.of(context).pop(),
+              child: const Icon(Icons.close, color: kHudWhite, size: 22),
+            ),
+          ),
+          // health
+          Positioned(left: 24, bottom: 18, child: IgnorePointer(child: HealthPanel(hp: 100, name: widget.playerName))),
+          // ammo
+          Positioned(
+            right: 26,
+            top: size.height * 0.2,
+            child: IgnorePointer(
+              child: AmmoPanel(
+                weapon: weapon,
+                ammo: _ammo[weapon.id]!,
+                reserve: _reserve[weapon.id]!,
+                reloading: _reloading,
               ),
             ),
           ),
+
+          // ---------- controls ----------
+          Positioned(
+            right: 30,
+            bottom: size.height * 0.2,
+            child: HudButton(
+              size: 104,
+              ring: const Color(0xAAFF3B47),
+              onDown: _startFire,
+              onUp: _stopFire,
+              child: const BulletIcon(size: 46),
+            ),
+          ),
+          Positioned(
+            left: 30,
+            bottom: size.height * 0.3,
+            child: HudButton(
+              size: 84,
+              ring: const Color(0xAAFF3B47),
+              onDown: _startFire,
+              onUp: _stopFire,
+              child: const BulletIcon(size: 36),
+            ),
+          ),
+          Positioned(
+            right: 150,
+            bottom: size.height * 0.12,
+            child: HudButton(
+              size: 64,
+              active: _ads,
+              onTap: () => _setAds(!_ads),
+              child: Text('ADS', style: teko(24)),
+            ),
+          ),
+          Positioned(
+            right: 150,
+            bottom: size.height * 0.12 + 78,
+            child: HudButton(
+              size: 58,
+              active: _reloading,
+              onTap: _reload,
+              child: const Icon(Icons.autorenew, color: kHudWhite, size: 26),
+            ),
+          ),
+
+          // weapon selector
           Positioned(
             bottom: 12,
             left: 0,
             right: 0,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
+              textDirection: TextDirection.ltr,
               children: [
                 for (var i = 0; i < weapons.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: GestureDetector(
-                      onTap: () => _setWeapon(i),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xB30B0F14),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: i == _wep ? AppColors.acc : Colors.white30, width: 2),
+                  GestureDetector(
+                    onTap: () => _setWeapon(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: 96,
+                      height: 52,
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 2),
+                      decoration: BoxDecoration(
+                        color: i == _wep ? const Color(0x55FFFFFF) : const Color(0x55000000),
+                        border: Border(
+                          bottom: BorderSide(color: i == _wep ? kHudGold : const Color(0x33FFFFFF), width: 3),
                         ),
-                        child: Text(weapons[i].name,
-                            style: TextStyle(fontWeight: FontWeight.bold, color: i == _wep ? AppColors.acc : Colors.white)),
+                      ),
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: Transform.flip(
+                              flipX: false,
+                              child: Image.asset(weapons[i].sprite, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+                            ),
+                          ),
+                          Text(weapons[i].code, style: teko(16, color: i == _wep ? kHudGold : kHudDim)),
+                        ],
                       ),
                     ),
                   ),
@@ -523,8 +615,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(_error ?? 'פותח מצלמה…',
-                      textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  Text(_error ?? 'פותח מצלמה…', textAlign: TextAlign.center, style: rubik(18)),
                   const SizedBox(height: 16),
                   if (_error != null)
                     FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('חזרה')),
@@ -535,96 +626,50 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
-  Widget _healthBar() => SizedBox(
-        width: 220,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              height: 14,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: Colors.white38, width: 2),
-                gradient: const LinearGradient(colors: [AppColors.ok, Color(0xFFB6FF3C)]),
-              ),
-            ),
-            const SizedBox(height: 2),
-            const Text('100 ❤', style: TextStyle(fontWeight: FontWeight.w900, shadows: [Shadow(blurRadius: 6)])),
-          ],
-        ),
-      );
-
-  Widget _ammoBox() => Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text.rich(
-            TextSpan(children: [
-              TextSpan(text: '${_ammo[weapon.id]}', style: const TextStyle(fontSize: 38, fontWeight: FontWeight.w900, height: 1)),
-              TextSpan(text: '/${weapon.mag}', style: const TextStyle(fontSize: 16, color: Colors.white70)),
-            ]),
-            textDirection: TextDirection.ltr,
-            style: const TextStyle(shadows: [Shadow(blurRadius: 6)]),
-          ),
-          Text(weapon.name, style: const TextStyle(color: AppColors.acc, fontWeight: FontWeight.bold)),
-        ],
-      );
-
-  Widget _pill(String s) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
-        child: Text(s, style: const TextStyle(fontWeight: FontWeight.w900)),
-      );
-
-  Widget _fireButton(double size) => Listener(
-        onPointerDown: (_) => _startFire(),
-        onPointerUp: (_) => _stopFire(),
-        onPointerCancel: (_) => _stopFire(),
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: AppColors.hot.withValues(alpha: _firing ? 0.5 : 0.25),
-            border: Border.all(color: AppColors.hot, width: 2.5),
-          ),
-          child: const Icon(Icons.gps_fixed, color: Colors.white70, size: 34),
-        ),
-      );
-
-  Widget _roundButton(IconData icon, VoidCallback onTap, {double size = 62}) => GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: const Color(0xB30B0F14),
-            border: Border.all(color: Colors.white38, width: 2),
-          ),
-          child: Icon(icon, color: Colors.white),
-        ),
-      );
 }
 
-class _ScopeOverlay extends StatelessWidget {
-  const _ScopeOverlay();
+class _SniperScope extends StatelessWidget {
+  const _SniperScope();
 
   @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: LayoutBuilder(builder: (context, c) {
-        final r = math.min(c.maxWidth, c.maxHeight) * 0.42;
-        return Container(
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              radius: r / math.max(c.maxWidth, c.maxHeight) * 2,
-              colors: const [Colors.transparent, Colors.transparent, Colors.black],
-              stops: const [0, 0.97, 1],
-            ),
-          ),
-        );
-      }),
+  Widget build(BuildContext context) => CustomPaint(painter: _ScopePainter(), size: Size.infinite);
+}
+
+class _ScopePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.height * 0.46;
+    final outer = Path()..addRect(Offset.zero & size);
+    final hole = Path()..addOval(Rect.fromCircle(center: c, radius: r));
+    canvas.drawPath(Path.combine(PathOperation.difference, outer, hole), Paint()..color = Colors.black);
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = RadialGradient(colors: const [Color(0x00000000), Color(0x00000000), Color(0xCC000000)], stops: const [0, 0.85, 1])
+            .createShader(Rect.fromCircle(center: c, radius: r)),
     );
+    final p = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 1.6;
+    canvas.drawLine(Offset(c.dx - r, c.dy), Offset(c.dx + r, c.dy), p);
+    canvas.drawLine(Offset(c.dx, c.dy - r), Offset(c.dx, c.dy + r), p);
+    final thick = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 6;
+    canvas.drawLine(Offset(c.dx - r, c.dy), Offset(c.dx - r * 0.35, c.dy), thick);
+    canvas.drawLine(Offset(c.dx + r * 0.35, c.dy), Offset(c.dx + r, c.dy), thick);
+    canvas.drawLine(Offset(c.dx, c.dy + r * 0.35), Offset(c.dx, c.dy + r), thick);
+    for (var i = 1; i <= 4; i++) {
+      final d = r * 0.07 * i;
+      canvas.drawLine(Offset(c.dx - 5, c.dy + d), Offset(c.dx + 5, c.dy + d), p);
+      canvas.drawLine(Offset(c.dx + d, c.dy - 5), Offset(c.dx + d, c.dy + 5), p);
+      canvas.drawLine(Offset(c.dx - d, c.dy - 5), Offset(c.dx - d, c.dy + 5), p);
+    }
+    canvas.drawCircle(c, 2.5, Paint()..color = const Color(0xFFFF3B47));
   }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

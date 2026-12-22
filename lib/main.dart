@@ -33,7 +33,7 @@ class LaserArenaApp extends StatelessWidget {
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.bg,
         colorScheme: const ColorScheme.dark(primary: AppColors.acc, secondary: AppColors.hot, surface: AppColors.card),
-        fontFamily: 'sans-serif',
+        fontFamily: 'Rubik',
         useMaterial3: true,
       ),
       builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
