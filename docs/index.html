@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser Arena · ניהול</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0b1220;--panel:#121c2e;--panel2:#18253b;--line:#24344f;--ink:#e8eef8;--mute:#8a9bb5;--acc:#3cf2a3;--blue:#2e6bff;--red:#ff4d5e;--gold:#ffc83d}
+*{box-sizing:border-box}body{margin:0;font-family:Rubik,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--acc)}
+.login{min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 70% -10%,#1d3a7a 0,transparent 60%),var(--bg)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+.login .card{width:min(420px,92vw)}
+h1{font-weight:900;margin:0 0 4px;font-size:26px;letter-spacing:.3px}h2{margin:0 0 14px;font-size:20px}h3{margin:18px 0 8px;font-size:15px;color:var(--mute);font-weight:500}
+.brand{display:flex;align-items:center;gap:10px;font-weight:900;font-size:18px}
+.logo{width:30px;height:30px;background:linear-gradient(135deg,#ff8a3d,#e8343f);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+input,select,textarea{width:100%;background:#0d1728;border:1px solid var(--line);color:var(--ink);border-radius:9px;padding:10px 12px;font:inherit;font-size:14px}
+input:focus,select:focus,textarea:focus{outline:2px solid #2e6bff55;border-color:var(--blue)}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 5px}
+button{font:inherit;cursor:pointer;border:0;border-radius:9px;padding:10px 16px;font-weight:700;background:var(--blue);color:#fff}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}button.danger{background:var(--red)}button.ok{background:#1fa24f}
+button:disabled{opacity:.5;cursor:default}
+.app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+nav{background:#0e1829;border-left:1px solid var(--line);padding:18px 12px;position:sticky;top:0;height:100vh}
+nav .item{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:10px;color:var(--mute);cursor:pointer;margin-bottom:3px;font-weight:500}
+nav .item:hover{background:#15223a;color:var(--ink)}nav .item.on{background:linear-gradient(90deg,#2e6bff33,#2e6bff10);color:#fff;box-shadow:inset -3px 0 0 var(--blue)}
+main{padding:22px 26px;max-width:1300px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:16px}
+.kpi .v{font-size:30px;font-weight:900;margin-top:6px}.kpi .l{color:var(--mute);font-size:13px}.kpi .s{font-size:12px;color:var(--acc);margin-top:2px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:900px){.grid2{grid-template-columns:1fr}.app{grid-template-columns:1fr}nav{position:static;height:auto;display:flex;flex-wrap:wrap}}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mute);font-weight:500;font-size:12px}
+tr:hover td{background:#ffffff05}
+.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;background:#ffffff10;color:var(--mute)}.pill.g{background:#1fa24f33;color:var(--acc)}.pill.r{background:#ff4d5e33;color:#ff8a94}
+.switch{display:flex;align-items:center;gap:10px;margin:10px 0}.switch input{width:auto;transform:scale(1.3)}
+.toast{position:fixed;bottom:20px;left:20px;background:#1fa24f;color:#fff;padding:12px 16px;border-radius:10px;font-weight:700;opacity:0;transition:.3s;pointer-events:none}.toast.on{opacity:1}
+.note{background:#ffc83d14;border:1px solid #ffc83d40;color:#ffe3a1;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6}
+.muted{color:var(--mute);font-size:13px}.mono{font-family:ui-monospace,monospace;font-size:12px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="login" class="login">
+  <div class="card">
+    <div class="brand"><div class="logo"></div>LASER ARENA · ניהול</div>
+    <p class="muted">כניסה למנהלים בלבד</p>
+    <label>אימייל</label><input id="em" type="email" autocomplete="username">
+    <label>סיסמה</label><input id="pw" type="password" autocomplete="current-password">
+    <div style="margin-top:16px;display:flex;gap:8px"><button id="go" style="flex:1">כניסה</button></div>
+    <p id="lerr" class="muted" style="color:#ff8a94"></p>
+  </div>
+</div>
+
+<div id="app" class="app hide">
+  <nav>
+    <div class="brand" style="padding:4px 8px 16px"><div class="logo"></div>LASER ARENA</div>
+    <div class="item on" data-p="ov">📊 סקירה</div>
+    <div class="item" data-p="store">💰 חנות ומחירים</div>
+    <div class="item" data-p="rewards">🎁 תגמולים</div>
+    <div class="item" data-p="ads">📺 פרסומות</div>
+    <div class="item" data-p="msg">📣 הודעות ואירועים</div>
+    <div class="item" data-p="players">👥 שחקנים</div>
+    <div class="item" data-p="lb">🏆 דירוג</div>
+    <div class="item" data-p="rooms">🎮 חדרים חיים</div>
+    <div class="item" data-p="sys">⚙️ מערכת</div>
+    <div style="margin-top:20px;padding:0 8px"><button class="ghost" id="out" style="width:100%">יציאה</button></div>
+  </nav>
+  <main>
+    <!-- overview -->
+    <section id="p-ov">
+      <div class="top"><h1>סקירה</h1><span class="muted" id="who"></span></div>
+      <div class="kpis">
+        <div class="kpi"><div class="l">שחקנים רשומים</div><div class="v" id="k-users">–</div></div>
+        <div class="kpi"><div class="l">פעילים היום</div><div class="v" id="k-dau">–</div><div class="s" id="k-dau-s"></div></div>
+        <div class="kpi"><div class="l">פעילים ב-30 יום (סכום יומי)</div><div class="v" id="k-mau">–</div></div>
+        <div class="kpi"><div class="l">משחקים ששוחקו</div><div class="v" id="k-matches">–</div></div>
+        <div class="kpi"><div class="l">חדרים פעילים עכשיו</div><div class="v" id="k-rooms">–</div><div class="s" id="k-rooms-s"></div></div>
+      </div>
+      <div class="card"><h2>פעילים ביום · 30 יום</h2><canvas id="chart" height="90"></canvas></div>
+    </section>
+
+    <!-- store -->
+    <section id="p-store" class="hide">
+      <div class="top"><h1>חנות ומחירים</h1><button id="save-store" class="ok">שמירה ופרסום</button></div>
+      <div class="card">
+        <h2>חבילות מטבעות (כסף אמיתי)</h2>
+        <table><thead><tr><th>מטבעות</th><th>מחיר ₪</th><th>בונוס %</th><th></th></tr></thead><tbody id="packs"></tbody></table>
+        <div style="margin-top:10px"><button class="ghost" id="addpack">+ חבילה</button></div>
+        <p class="note" style="margin-top:14px">המחיר שמוצג כאן מוצג באפליקציה מיד. כשהאפליקציה תעלה ל-Google Play, המחיר שנגבה בפועל נקבע במוצר שב-Play Console, אז צריך לעדכן גם שם.</p>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h2>פריטים במטבעות</h2>
+        <div class="row">
+          <div><label>רימונים (פתיחה)</label><input type="number" id="s-gren"></div>
+          <div><label>צבע לייזר</label><input type="number" id="s-laser"></div>
+          <div><label>מטבעות פתיחה לשחקן חדש</label><input type="number" id="s-welcome"></div>
+          <div><label>סיבובי גלגל ביום</label><input type="number" id="s-spins"></div>
+          <div><label>מבצע: הנחה %</label><input type="number" id="s-sale" min="0" max="90"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- rewards -->
+    <section id="p-rewards" class="hide">
+      <div class="top"><h1>תגמולים</h1><button id="save-rewards" class="ok">שמירה ופרסום</button></div>
+      <div class="card"><div class="row">
+        <div><label>מטבעות לחיסול</label><input type="number" id="r-kill"></div>
+        <div><label>מטבעות לפגיעה</label><input type="number" id="r-hit"></div>
+        <div><label>בונוס ניצחון</label><input type="number" id="r-win"></div>
+        <div><label>השתתפות במשחק</label><input type="number" id="r-play"></div>
+      </div></div>
+    </section>
+
+    <!-- ads -->
+    <section id="p-ads" class="hide">
+      <div class="top"><h1>פרסומות</h1><button id="save-ads" class="ok">שמירה ופרסום</button></div>
+      <div class="card">
+        <div class="switch"><input type="checkbox" id="a-on"><b>פרסומות פעילות</b></div>
+        <div class="row">
+          <div><label>פרסומת מסך מלא כל X משחקים</label><input type="number" id="a-every"></div>
+          <div><label>מטבעות על צפייה בפרסומת (Rewarded)</label><input type="number" id="a-rew"></div>
+        </div>
+        <p class="note" style="margin-top:14px">ההגדרות נשמרות ונקראות באפליקציה. כדי שפרסומות יופיעו בפועל צריך חשבון AdMob ומזהה אפליקציה. ברגע שיהיה, מחברים אותו לאפליקציה והמתגים כאן שולטים בהכול.</p>
+      </div>
+    </section>
+
+    <!-- messages -->
+    <section id="p-msg" class="hide">
+      <div class="top"><h1>הודעות ואירועים</h1><button id="save-msg" class="ok">שמירה ופרסום</button></div>
+      <div class="grid2">
+        <div class="card"><h2>הודעה לכל השחקנים</h2>
+          <label>טקסט (ריק = בלי הודעה)</label><textarea id="m-ann" rows="3"></textarea>
+          <p class="muted">מופיעה בפס ירוק בראש המסך הראשי, אצל כולם, תוך שניות.</p></div>
+        <div class="card"><h2>אירוע לזמן מוגבל</h2>
+          <div class="switch"><input type="checkbox" id="e-on"><b>מוצג במסך המצבים</b></div>
+          <label>כותרת</label><input id="e-title">
+          <label>נשק האירוע</label><select id="e-w"><option value="0">רובה M4</option><option value="1">אקדח P-17</option><option value="2">שוטגן R-870</option><option value="3">צלף AWR</option></select></div>
+      </div>
+    </section>
+
+    <!-- players -->
+    <section id="p-players" class="hide">
+      <div class="top"><h1>שחקנים</h1></div>
+      <div class="card">
+        <div class="row"><div><label>חיפוש לפי שם (התחלה של השם)</label><input id="q"></div><div style="flex:0"><button id="search">חיפוש</button></div><div style="flex:0"><button class="ghost" id="recent">אחרונים שהתחברו</button></div></div>
+        <table style="margin-top:12px"><thead><tr><th>שם</th><th>מזהה</th><th>מטבעות</th><th>נרשם</th><th>נראה לאחרונה</th><th>סטטוס</th><th></th></tr></thead><tbody id="ptab"></tbody></table>
+      </div>
+    </section>
+
+    <!-- leaderboard -->
+    <section id="p-lb" class="hide">
+      <div class="top"><h1>דירוג</h1><button class="ghost" id="lb-r">רענון</button></div>
+      <div class="card"><table><thead><tr><th>#</th><th>שם</th><th>חיסולים</th><th>ניצחונות</th><th>משחקים</th><th></th></tr></thead><tbody id="lbtab"></tbody></table></div>
+    </section>
+
+    <!-- rooms -->
+    <section id="p-rooms" class="hide">
+      <div class="top"><h1>חדרים חיים</h1><button class="ghost" id="rooms-r">רענון</button></div>
+      <div class="card"><table><thead><tr><th>קוד</th><th>מצב</th><th>שחקנים</th><th>מוד</th><th>נשק</th><th>נוצר</th><th></th></tr></thead><tbody id="rtab"></tbody></table></div>
+    </section>
+
+    <!-- system -->
+    <section id="p-sys" class="hide">
+      <div class="top"><h1>מערכת</h1><button id="save-sys" class="ok">שמירה ופרסום</button></div>
+      <div class="grid2">
+        <div class="card"><h2>מצב תחזוקה</h2>
+          <div class="switch"><input type="checkbox" id="y-m"><b>חוסם משחק לכולם</b></div>
+          <label>הודעת תחזוקה</label><input id="y-mt">
+          <label>גרסה מינימלית (מספר build)</label><input type="number" id="y-min"></div>
+        <div class="card"><h2>היכולת לגדול</h2>
+          <p class="muted" style="line-height:1.8">
+          • הגדרות, חנות ודירוג: נשמרים פעם אחת ונקראים ע"י כל השחקנים, ללא מגבלה מעשית.<br>
+          • מסד נתונים אחד בזמן אמת מחזיק עד כ-200,000 חיבורים בו-זמנית.<br>
+          • מעל כמה אלפי משחקים בו-זמנית צריך לפצל את החדרים לכמה מסדי נתונים (כלול בתוכנית ההרחבה).<br>
+          • בשלב הזה צריך לעבור בפיירבייס לתוכנית Blaze (תשלום לפי שימוש).</p></div>
+      </div>
+      <div class="card" style="margin-top:14px"><h2>המזהה שלך</h2><p class="mono" id="uid"></p></div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const cfg = {
+  apiKey: "AIzaSyAaVfXklxynrwv_ZFu-oW3mJic-E0zGcc4",
+  authDomain: "laser-arena-85348.firebaseapp.com",
+  databaseURL: "https://laser-arena-85348-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "laser-arena-85348",
+};
+firebase.initializeApp(cfg);
+const db = firebase.database(), auth = firebase.auth();
+const $ = (id) => document.getElementById(id);
+const toast = (t, bad) => { const e = $('toast'); e.textContent = t; e.style.background = bad ? '#ff4d5e' : '#1fa24f'; e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 2200); };
+const fmt = (n) => (n ?? 0).toLocaleString('he-IL');
+const when = (ts) => ts ? new Date(ts).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WEAP = ['M4', 'P-17', 'R-870', 'AWR'];
+
+$('go').onclick = async () => {
+  $('lerr').textContent = '';
+  try { await auth.signInWithEmailAndPassword($('em').value.trim(), $('pw').value); }
+  catch (e) { $('lerr').textContent = 'כניסה נכשלה: ' + (e.code || e.message); }
+};
+$('pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+$('out').onclick = () => auth.signOut();
+
+auth.onAuthStateChanged(async (u) => {
+  if (!u) { $('login').classList.remove('hide'); $('app').classList.add('hide'); return; }
+  let admin = false;
+  try { admin = (await db.ref('admins/' + u.uid).get()).val() === true; } catch (e) {}
+  if (!admin) {
+    $('lerr').innerHTML = 'החשבון מחובר אבל אינו מנהל.<br>הוסיפו בפיירבייס: <span class="mono">admins/' + u.uid + ' = true</span>';
+    $('login').classList.remove('hide'); $('app').classList.add('hide'); return;
+  }
+  $('login').classList.add('hide'); $('app').classList.remove('hide');
+  $('who').textContent = u.email; $('uid').textContent = u.uid;
+  loadAll();
+});
+
+document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
+  document.querySelectorAll('nav .item').forEach((x) => x.classList.toggle('on', x === it));
+  document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hide', s.id !== 'p-' + it.dataset.p));
+  if (it.dataset.p === 'lb') loadLb();
+  if (it.dataset.p === 'rooms') loadRooms();
+  if (it.dataset.p === 'players') recent();
+});
+
+let config = {};
+const DEF = {
+  store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
+  rewards: { kill: 10, hit: 2, win: 60, play: 15 },
+  ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
+  app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
+  event: { on: true, title: 'SNIPER DUEL', weapon: 3 },
+};
+const merge = (a, b) => { const o = JSON.parse(JSON.stringify(a)); for (const k in b || {}) o[k] = (typeof b[k] === 'object' && !Array.isArray(b[k]) && b[k]) ? { ...o[k], ...b[k] } : b[k]; return o; };
+
+async function loadAll() {
+  config = merge(DEF, (await db.ref('config').get()).val() || {});
+  if (!Array.isArray(config.store.packs)) config.store.packs = Object.values(config.store.packs || {});
+  fillForms();
+  loadStats();
+}
+
+function fillForms() {
+  const st = config.store;
+  renderPacks();
+  $('s-gren').value = st.grenadesPrice; $('s-laser').value = st.laserPrice; $('s-welcome').value = st.welcomeCoins; $('s-spins').value = st.spinsPerDay; $('s-sale').value = Math.round((st.saleDiscount || 0) * 100);
+  const r = config.rewards; $('r-kill').value = r.kill; $('r-hit').value = r.hit; $('r-win').value = r.win; $('r-play').value = r.play;
+  const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
+  const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
+  const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
+}
+
+function renderPacks() {
+  $('packs').innerHTML = config.store.packs.map((p, i) => `<tr>
+    <td><input type="number" data-i="${i}" data-k="coins" value="${p.coins}"></td>
+    <td><input type="number" step="0.01" data-i="${i}" data-k="price" value="${p.price}"></td>
+    <td><input type="number" data-i="${i}" data-k="bonus" value="${p.bonus || 0}"></td>
+    <td><button class="ghost" data-del="${i}">מחיקה</button></td></tr>`).join('');
+  $('packs').querySelectorAll('input').forEach((inp) => inp.oninput = () => { config.store.packs[+inp.dataset.i][inp.dataset.k] = +inp.value; });
+  $('packs').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { config.store.packs.splice(+b.dataset.del, 1); renderPacks(); });
+}
+$('addpack').onclick = () => { config.store.packs.push({ coins: 1000, price: 9.9, bonus: 0 }); renderPacks(); };
+
+const num = (id) => +$(id).value || 0;
+async function save(path, val, label) {
+  try { await db.ref('config/' + path).set(val); toast('נשמר ופורסם לכל השחקנים ✓'); }
+  catch (e) { toast('שגיאה בשמירה: ' + (e.code || e.message), true); }
+}
+$('save-store').onclick = () => save('store', { packs: config.store.packs, grenadesPrice: num('s-gren'), laserPrice: num('s-laser'), welcomeCoins: num('s-welcome'), spinsPerDay: num('s-spins'), saleDiscount: Math.min(0.9, num('s-sale') / 100) });
+$('save-rewards').onclick = () => save('rewards', { kill: num('r-kill'), hit: num('r-hit'), win: num('r-win'), play: num('r-play') });
+$('save-ads').onclick = () => save('ads', { enabled: $('a-on').checked, interstitialEvery: num('a-every'), rewardedCoins: num('a-rew') });
+$('save-msg').onclick = async () => {
+  await save('event', { on: $('e-on').checked, title: $('e-title').value, weapon: +$('e-w').value });
+  await db.ref('config/app/announcement').set($('m-ann').value.trim());
+};
+$('save-sys').onclick = () => db.ref('config/app').update({ maintenance: $('y-m').checked, maintenanceText: $('y-mt').value, minBuild: num('y-min') }).then(() => toast('נשמר ✓'), (e) => toast(e.code || e.message, true));
+
+let chart;
+async function loadStats() {
+  const s = (await db.ref('stats').get()).val() || {};
+  $('k-users').textContent = fmt(s.users);
+  $('k-matches').textContent = fmt(s.matches);
+  const dau = s.dau || {};
+  const days = [];
+  for (let i = 29; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5); days.push(d.toISOString().slice(0, 10)); }
+  const vals = days.map((d) => dau[d] || 0);
+  $('k-dau').textContent = fmt(vals[29]);
+  const y = vals[28]; $('k-dau-s').textContent = y ? ((vals[29] - y) / y * 100).toFixed(0) + '% מאתמול' : '';
+  $('k-mau').textContent = fmt(vals.reduce((a, b) => a + b, 0));
+  if (chart) chart.destroy();
+  chart = new Chart($('chart'), { type: 'line', data: { labels: days.map((d) => d.slice(5)), datasets: [{ data: vals, borderColor: '#3cf2a3', backgroundColor: '#3cf2a322', fill: true, tension: .35, pointRadius: 0 }] },
+    options: { plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#8a9bb5' }, grid: { color: '#24344f55' } }, y: { ticks: { color: '#8a9bb5' }, grid: { color: '#24344f55' }, beginAtZero: true } } } });
+  try {
+    const live = (await db.ref('rooms').orderByChild('state').equalTo('playing').get()).val() || {};
+    const n = Object.keys(live).length; let pl = 0; Object.values(live).forEach((r) => pl += Object.keys(r.players || {}).length);
+    $('k-rooms').textContent = fmt(n); $('k-rooms-s').textContent = fmt(pl) + ' שחקנים במשחק';
+  } catch (e) { $('k-rooms').textContent = '?'; }
+}
+
+// players
+function playerRows(map) {
+  const rows = Object.entries(map || {}).sort((a, b) => (b[1].lastSeen || 0) - (a[1].lastSeen || 0));
+  Promise.all(rows.map(([id]) => db.ref('banned/' + id).get())).then((bans) => {
+    $('ptab').innerHTML = rows.map(([id, u], i) => {
+      const banned = bans[i].val() === true;
+      return `<tr><td><b>${esc(u.name || '—')}</b></td><td class="mono">${id.slice(0, 10)}…</td><td>${fmt(u.coins)}</td><td>${when(u.created)}</td><td>${when(u.lastSeen)}</td>
+      <td>${banned ? '<span class="pill r">מושעה</span>' : '<span class="pill g">פעיל</span>'}</td>
+      <td style="white-space:nowrap"><button class="ghost" data-g="${id}">מתנת מטבעות</button> <button class="${banned ? 'ok' : 'danger'}" data-b="${id}" data-v="${banned ? 0 : 1}">${banned ? 'ביטול השעיה' : 'השעיה'}</button></td></tr>`;
+    }).join('') || '<tr><td colspan="7" class="muted">אין תוצאות</td></tr>';
+    $('ptab').querySelectorAll('[data-g]').forEach((b) => b.onclick = async () => {
+      const n = +prompt('כמה מטבעות לתת? (יתקבלו בכניסה הבאה לאפליקציה)', '100'); if (!n) return;
+      await db.ref('grants/' + b.dataset.g).transaction((v) => (v || 0) + n); toast('נשלח ✓');
+    });
+    $('ptab').querySelectorAll('[data-b]').forEach((b) => b.onclick = async () => {
+      if (b.dataset.v === '1') { if (!confirm('להשעות את השחקן ממשחקים מקוונים?')) return; await db.ref('banned/' + b.dataset.b).set(true); }
+      else await db.ref('banned/' + b.dataset.b).remove();
+      toast('עודכן ✓'); recent();
+    });
+  });
+}
+async function recent() { playerRows((await db.ref('users').orderByChild('lastSeen').limitToLast(100).get()).val()); }
+$('recent').onclick = recent;
+$('search').onclick = async () => { const q = $('q').value.trim(); if (!q) return recent(); playerRows((await db.ref('users').orderByChild('name').startAt(q).endAt(q + '\uf8ff').limitToFirst(100).get()).val()); };
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('search').click(); });
+
+// leaderboard
+async function loadLb() {
+  const v = (await db.ref('leaderboard').orderByChild('kills').limitToLast(50).get()).val() || {};
+  const rows = Object.entries(v).sort((a, b) => (b[1].kills || 0) - (a[1].kills || 0));
+  $('lbtab').innerHTML = rows.map(([id, r], i) => `<tr><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td>${fmt(r.kills)}</td><td>${fmt(r.wins)}</td><td>${fmt(r.matches)}</td><td><button class="ghost" data-d="${id}">הסרה</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">ריק</td></tr>';
+  $('lbtab').querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { if (!confirm('להסיר מהדירוג?')) return; await db.ref('leaderboard/' + b.dataset.d).remove(); loadLb(); });
+}
+$('lb-r').onclick = loadLb;
+
+// rooms
+async function loadRooms() {
+  const out = [];
+  for (const st of ['playing', 'lobby', 'ended']) {
+    const v = (await db.ref('rooms').orderByChild('state').equalTo(st).limitToLast(50).get()).val() || {};
+    Object.entries(v).forEach(([c, r]) => out.push([c, r]));
+  }
+  $('rtab').innerHTML = out.map(([c, r]) => `<tr><td class="mono"><b>${c}</b></td><td><span class="pill ${r.state === 'playing' ? 'g' : ''}">${r.state}</span></td><td>${Object.keys(r.players || {}).length}</td><td>${r.mode === 'hp' ? 'חיים' : 'פגיעות'}${r.teams ? ' · קבוצות' : ''}</td><td>${WEAP[r.weapon || 0]}</td><td>${when(r.createdAt)}</td><td><button class="danger" data-x="${c}">סגירה</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">אין חדרים</td></tr>';
+  $('rtab').querySelectorAll('[data-x]').forEach((b) => b.onclick = async () => { if (!confirm('לסגור את החדר? השחקנים יחזרו לתפריט.')) return; await db.ref('rooms/' + b.dataset.x).remove(); loadRooms(); });
+}
+$('rooms-r').onclick = loadRooms;
+</script>
+</body>
+</html>
