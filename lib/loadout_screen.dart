@@ -36,8 +36,8 @@ class _LoadoutScreenState extends State<LoadoutScreen> {
   Widget build(BuildContext context) {
     final w = weapons[_i];
     // normalise stats against the best weapon in each category
-    final maxBody = weapons.map((x) => x.damageFor(HitZone.body)).reduce((a, b) => a > b ? a : b);
-    final maxHead = weapons.map((x) => x.damageFor(HitZone.head)).reduce((a, b) => a > b ? a : b);
+    final maxBody = weapons.map((x) => x.damageFor(HitZone.body) * x.pellets).reduce((a, b) => a > b ? a : b);
+    final maxHead = weapons.map((x) => x.damageFor(HitZone.head) * x.pellets).reduce((a, b) => a > b ? a : b);
     final maxRpm = weapons.map((x) => x.roundsPerMinute).reduce((a, b) => a > b ? a : b);
     final maxMag = weapons.map((x) => x.mag).reduce((a, b) => a > b ? a : b);
     final minReload = weapons.map((x) => x.reloadMs).reduce((a, b) => a < b ? a : b);
@@ -125,8 +125,8 @@ class _LoadoutScreenState extends State<LoadoutScreen> {
                                     const SizedBox(height: 4),
                                     Text(w.desc, style: rubik(13, color: kHudDim, w: FontWeight.w400)),
                                     const SizedBox(height: 10),
-                                    _stat('נזק לגוף', '${w.damageFor(HitZone.body)}', w.damageFor(HitZone.body) / maxBody),
-                                    _stat('נזק לראש', '${w.damageFor(HitZone.head)}', w.damageFor(HitZone.head) / maxHead),
+                                    _stat('נזק לגוף', '${w.damageFor(HitZone.body) * w.pellets}', w.damageFor(HitZone.body) * w.pellets / maxBody),
+                                    _stat('נזק לראש', '${w.damageFor(HitZone.head) * w.pellets}', w.damageFor(HitZone.head) * w.pellets / maxHead),
                                     _stat('קצב ירי', '${w.roundsPerMinute.round()}/דק\'', w.roundsPerMinute / maxRpm),
                                     _stat('מחסנית', '${w.mag}', w.mag / maxMag),
                                     _stat('טווח', w.range >= 0.9 ? 'ארוך' : (w.range <= 0.3 ? 'קצר' : 'בינוני'), w.range),

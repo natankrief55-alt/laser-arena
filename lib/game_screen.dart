@@ -13,27 +13,59 @@ import 'hud.dart';
 import 'geo.dart';
 import 'match.dart';
 import 'motion.dart';
-import 'painters.dart';
 import 'sfx.dart';
 import 'weapon_view.dart';
 import 'weapons.dart';
 
-/// One detected person in camera-image coordinates.
+/// One detected person in camera-image coordinates, built from the pose
+/// skeleton so a hit only counts on the actual body, not a loose box.
+class _Limb {
+  final Offset a, b;
+  final double r;
+  final HitZone zone;
+  const _Limb(this.a, this.b, this.r, this.zone);
+}
+
 class Target {
-  final Rect body;
-  final Rect head;
+  final Rect body; // bounding box (for sizes / colour sampling)
+  final Rect head; // kept for compatibility
   final Rect torso;
   final Rect legs;
+  final Offset headC;
+  final double headR;
+  final List<Offset> torsoPoly;
+  final List<_Limb> limbs;
   List<double>? shirt; // average torso RGB, filled from the camera frame
-  Target(this.body, this.head, this.torso, this.legs);
+  Target(this.body, this.head, this.torso, this.legs, this.headC, this.headR, this.torsoPoly, this.limbs);
+
+  static double _segDist(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 == 0) return (p - a).distance;
+    final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / len2).clamp(0.0, 1.0);
+    return (p - (a + ab * t)).distance;
+  }
+
+  static bool _inPoly(Offset p, List<Offset> poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      final pi = poly[i], pj = poly[j];
+      if ((pi.dy > p.dy) != (pj.dy > p.dy) && p.dx < (pj.dx - pi.dx) * (p.dy - pi.dy) / (pj.dy - pi.dy) + pi.dx) inside = !inside;
+    }
+    return inside;
+  }
 
   /// Which part of the player a point falls on, or null if it misses.
   HitZone? zoneAt(Offset p) {
-    if (head.contains(p)) return HitZone.head;
-    if (torso.contains(p)) return HitZone.body;
-    if (legs.contains(p)) return HitZone.legs;
-    if (body.contains(p)) return HitZone.arms;
-    return null;
+    if ((p - headC).distance <= headR) return HitZone.head;
+    if (torsoPoly.length >= 3 && _inPoly(p, torsoPoly)) return HitZone.body;
+    HitZone? best;
+    for (final l in limbs) {
+      if (_segDist(p, l.a, l.b) <= l.r) {
+        if (l.zone == HitZone.legs || best == null) best = l.zone;
+      }
+    }
+    return best;
   }
 }
 
@@ -94,6 +126,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   MatchSession? get _s => widget.session;
   StreamSubscription<MatchEvent>? _evSub;
   double _hurtT = 1; // damage flash progress
+  double _hurtAmt = 0.3;
   final List<({String text, DateTime at})> _feed = [];
   double _respawnPoll = 0;
   GeoTracker? _geo;
@@ -137,6 +170,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (e.from != s.myId) _pings[e.from] = DateTime.now();
     if (e.to == s.myId) {
       _hurtT = 0;
+      _hurtAmt = (0.12 + e.dmg / 160).clamp(0.12, 0.45);
       final shooter = s.players[e.from], mine = _geo?.last;
       if (shooter != null && shooter.hasLoc && mine != null) {
         final b = Geo.bearing(mine.latitude, mine.longitude, shooter.lat!, shooter.lng!);
@@ -433,68 +467,81 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   Target? _targetFromPose(Pose pose) {
-    final pts = pose.landmarks.values.where((l) => l.likelihood > 0.5).toList();
-    if (pts.length < 5) return null;
-    var minX = double.infinity, minY = double.infinity, maxX = -double.infinity, maxY = -double.infinity;
-    for (final l in pts) {
-      minX = math.min(minX, l.x);
-      maxX = math.max(maxX, l.x);
-      minY = math.min(minY, l.y);
-      maxY = math.max(maxY, l.y);
+    PoseLandmark? lm(PoseLandmarkType t) {
+      final l = pose.landmarks[t];
+      return (l != null && l.likelihood > 0.5) ? l : null;
     }
-    final w = maxX - minX, h = maxY - minY;
-    final body = Rect.fromLTRB(minX - w * 0.15, minY - h * 0.12, maxX + w * 0.15, maxY + h * 0.05);
 
-    final headTypes = [
+    Offset? pt(PoseLandmarkType t) {
+      final l = lm(t);
+      return l == null ? null : Offset(l.x, l.y);
+    }
+
+    final ls = pt(PoseLandmarkType.leftShoulder), rs = pt(PoseLandmarkType.rightShoulder);
+    if (ls == null || rs == null) return null; // need at least the shoulders
+    final shoulderW = math.max((ls - rs).distance, 10.0);
+    final lh = pt(PoseLandmarkType.leftHip), rh = pt(PoseLandmarkType.rightHip);
+
+    // head: centre of the face landmarks, radius from shoulder width
+    final face = [
       PoseLandmarkType.nose, PoseLandmarkType.leftEye, PoseLandmarkType.rightEye,
       PoseLandmarkType.leftEar, PoseLandmarkType.rightEar,
-    ];
-    final head = headTypes.map((t) => pose.landmarks[t]).whereType<PoseLandmark>().where((l) => l.likelihood > 0.5).toList();
-    Rect headRect;
-    if (head.isNotEmpty) {
-      final cx = head.map((l) => l.x).reduce((a, b) => a + b) / head.length;
-      final cy = head.map((l) => l.y).reduce((a, b) => a + b) / head.length;
-      final ls = pose.landmarks[PoseLandmarkType.leftShoulder], rs = pose.landmarks[PoseLandmarkType.rightShoulder];
-      final shoulderW = (ls != null && rs != null) ? (ls.x - rs.x).abs() : w * 0.4;
-      final r = math.max(shoulderW * 0.42, 12.0);
-      headRect = Rect.fromCircle(center: Offset(cx, cy - r * 0.15), radius: r);
-    } else {
-      headRect = Rect.fromLTWH(body.left + body.width * 0.3, body.top, body.width * 0.4, body.height * 0.18);
-    }
-    Rect span(List<PoseLandmarkType> types, double pad) {
-      final ps = types.map((t) => pose.landmarks[t]).whereType<PoseLandmark>().where((l) => l.likelihood > 0.4).toList();
-      if (ps.length < 2) return Rect.zero;
-      var x0 = ps.first.x, x1 = x0, y0 = ps.first.y, y1 = y0;
-      for (final l in ps) {
-        x0 = math.min(x0, l.x);
-        x1 = math.max(x1, l.x);
-        y0 = math.min(y0, l.y);
-        y1 = math.max(y1, l.y);
-      }
-      final pw = (x1 - x0) * pad + 8, ph = (y1 - y0) * pad * 0.3;
-      return Rect.fromLTRB(x0 - pw, y0 - ph, x1 + pw, y1 + ph);
+    ].map(pt).whereType<Offset>().toList();
+    final mid = (ls + rs) / 2;
+    final headC = face.isNotEmpty
+        ? face.reduce((a, b) => a + b) / face.length.toDouble() - Offset(0, shoulderW * 0.06)
+        : mid - Offset(0, shoulderW * 0.75);
+    final headR = shoulderW * 0.36;
+
+    // torso quad, slightly inflated
+    final hipL = lh ?? ls + Offset(0, shoulderW * 1.4), hipR = rh ?? rs + Offset(0, shoulderW * 1.4);
+    final center = (ls + rs + hipL + hipR) / 4;
+    final torsoPoly = [ls, rs, hipR, hipL].map((p) => center + (p - center) * 1.12).toList();
+
+    final limbs = <_Limb>[];
+    void limb(PoseLandmarkType a, PoseLandmarkType b, double r, HitZone z) {
+      final pa = pt(a), pb = pt(b);
+      if (pa != null && pb != null) limbs.add(_Limb(pa, pb, r, z));
     }
 
-    final torso = span([
-      PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.leftHip, PoseLandmarkType.rightHip,
-    ], 0.12);
-    final legsRaw = span([
-      PoseLandmarkType.leftHip, PoseLandmarkType.rightHip,
-      PoseLandmarkType.leftKnee, PoseLandmarkType.rightKnee,
-      PoseLandmarkType.leftAnkle, PoseLandmarkType.rightAnkle,
-    ], 0.25);
-    // legs start where the torso ends
-    final legs = legsRaw == Rect.zero || torso == Rect.zero
-        ? legsRaw
-        : Rect.fromLTRB(legsRaw.left, torso.bottom, legsRaw.right, math.max(legsRaw.bottom, torso.bottom + 1));
-    return Target(body, headRect, torso, legs);
+    final armR = shoulderW * 0.13, legR = shoulderW * 0.17;
+    limb(PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow, armR, HitZone.arms);
+    limb(PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist, armR * 0.85, HitZone.arms);
+    limb(PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow, armR, HitZone.arms);
+    limb(PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist, armR * 0.85, HitZone.arms);
+    limb(PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee, legR, HitZone.legs);
+    limb(PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle, legR * 0.8, HitZone.legs);
+    limb(PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee, legR, HitZone.legs);
+    limb(PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle, legR * 0.8, HitZone.legs);
+
+    // bounding boxes
+    final all = [headC - Offset(headR, headR), headC + Offset(headR, headR), ...torsoPoly, for (final l in limbs) ...[l.a, l.b]];
+    var x0 = all.first.dx, x1 = x0, y0 = all.first.dy, y1 = y0;
+    for (final p in all) {
+      x0 = math.min(x0, p.dx);
+      x1 = math.max(x1, p.dx);
+      y0 = math.min(y0, p.dy);
+      y1 = math.max(y1, p.dy);
+    }
+    final body = Rect.fromLTRB(x0, y0, x1, y1);
+    var tx0 = torsoPoly.first.dx, tx1 = tx0, ty0 = torsoPoly.first.dy, ty1 = ty0;
+    for (final p in torsoPoly) {
+      tx0 = math.min(tx0, p.dx);
+      tx1 = math.max(tx1, p.dx);
+      ty0 = math.min(ty0, p.dy);
+      ty1 = math.max(ty1, p.dy);
+    }
+    final torso = Rect.fromLTRB(tx0, ty0, tx1, ty1);
+    final legs = Rect.fromLTRB(x0, ty1, x1, math.max(y1, ty1 + 1));
+    return Target(body, Rect.fromCircle(center: headC, radius: headR), torso, legs, headC, headR, torsoPoly, limbs);
   }
 
   /// The person under the crosshair (screen centre = image centre).
-  ({Target t, HitZone zone})? _aimed() {
+  ({Target t, HitZone zone})? _aimed([Offset screenOffset = Offset.zero]) {
     if (_imgSize.isEmpty) return null;
-    final c = Offset(_imgSize.width / 2, _imgSize.height / 2);
+    final sz = MediaQuery.of(context).size;
+    final scale = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height);
+    final c = Offset(_imgSize.width / 2, _imgSize.height / 2) + screenOffset / scale;
     ({Target t, HitZone zone})? best;
     for (final t in _targets) {
       final z = t.zoneAt(c);
@@ -546,39 +593,51 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (w.boltAction) {
       Future.delayed(const Duration(milliseconds: 450), () => Sfx.instance.play('bolt'));
     }
-    _spread = math.min(28, _spread + (_ads ? 4 : 9) * (w.damage >= 50 ? 2 : 1));
-    _shakeAmt = math.min(14, _shakeAmt + w.recoilKick * 90);
+    // accuracy: weapon base spread (hip / aimed) plus bloom from firing
+    final radius = (_ads ? w.adsSpread : w.hipSpread) + _spread * 0.6;
+    Offset rnd(double r) {
+      final ang = _rng.nextDouble() * math.pi * 2;
+      final d = math.sqrt(_rng.nextDouble()) * r;
+      return Offset(math.cos(ang) * d, math.sin(ang) * d);
+    }
 
-    final aim = _aimed();
-    if (aim != null) {
-      final size = aim.t.body.height / _imgSize.height;
-      if (w.closeRange && size < 0.35) {
-        _say('OUT OF RANGE', kHudDim);
-      } else {
-        _hits++;
-        final head = aim.zone == HitZone.head;
-        if (head) _heads++;
-        final dmg = w.damageFor(aim.zone);
-        if (_s != null) {
-          final pick = _pickVictim(aim.t);
-          final victim = pick.id;
-          if (victim == null) {
-            _say(pick.reason ?? '', kHudDim);
-          } else {
-            _hitMarker(false);
-            _say('${aim.zone.label}  $dmg  ${_nameOf(victim)}', head ? kHudRed : kHudWhite);
-            _s!.hit(to: victim, zone: aim.zone, damage: dmg, weapon: w.code).then((kill) {
-              if (kill && mounted) {
-                _hitMarker(true);
-                _say('ELIMINATED  ${_nameOf(victim)}', kHudRed);
-              }
-            }).catchError((_) {});
-          }
+    _spread = math.min(28, _spread + (_ads ? 3 : 7) * (w.damage >= 50 ? 2 : 1));
+    _shakeAmt = math.min(12, _shakeAmt + w.recoilKick * 80);
+
+    // trace the shot (or each shotgun pellet)
+    final Map<Target, List<HitZone>> hitsOn = {};
+    for (var i = 0; i < w.pellets; i++) {
+      final a = _aimed(rnd(w.pellets > 1 ? (_ads ? w.adsSpread : w.hipSpread) : radius));
+      if (a != null) hitsOn.putIfAbsent(a.t, () => []).add(a.zone);
+    }
+    if (hitsOn.isNotEmpty) {
+      // the target that took the most pellets
+      final t = hitsOn.keys.reduce((x, y) => hitsOn[x]!.length >= hitsOn[y]!.length ? x : y);
+      final zones = hitsOn[t]!;
+      final dmg = zones.fold<int>(0, (sum, z) => sum + w.damageFor(z));
+      final head = zones.contains(HitZone.head);
+      final zone = head ? HitZone.head : (zones.contains(HitZone.body) ? HitZone.body : zones.first);
+      _hits++;
+      if (head) _heads++;
+      if (_s != null) {
+        final pick = _pickVictim(t);
+        final victim = pick.id;
+        if (victim == null) {
+          _say(pick.reason ?? '', kHudDim);
         } else {
-          final kill = dmg >= 100;
-          _hitMarker(kill);
-          _say('${aim.zone.label}  $dmg', head || kill ? kHudRed : kHudWhite);
+          _hitMarker(false, head);
+          _say('${zone.label}  $dmg', head ? kHudRed : kHudWhite);
+          _s!.hit(to: victim, zone: zone, damage: dmg, weapon: w.code).then((kill) {
+            if (kill && mounted) {
+              _hitMarker(true, head);
+              _say('ELIMINATED  ${_nameOf(victim)}', kHudRed);
+            }
+          }).catchError((_) {});
         }
+      } else {
+        final kill = dmg >= 100;
+        _hitMarker(kill, head);
+        _say('${zone.label}  $dmg', head || kill ? kHudRed : kHudWhite);
       }
     }
     if (_ammo[w.id] == 0) {
@@ -623,8 +682,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     } catch (_) {}
   }
 
-  void _hitMarker(bool kill) {
-    Sfx.instance.play(kill ? 'kill' : 'hit');
+  void _hitMarker(bool kill, [bool head = false]) {
+    Sfx.instance.play(head ? 'hit_head' : 'hit_body');
+    if (kill) Future.delayed(const Duration(milliseconds: 120), () => Sfx.instance.play('kill', volume: .8));
     if (kill) HapticFeedback.heavyImpact();
     _hitT = 0;
     _hitKill = kill;
@@ -671,14 +731,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                     ),
                   ),
                 ),
-              if (cam != null)
-                CustomPaint(
-                  painter: TargetsPainter(
-                    people: _targets.map((t) => t.body).toList(),
-                    locked: aim?.t.body,
-                    imageSize: _imgSize,
-                  ),
-                ),
+
             ]),
           ),
 
@@ -698,10 +751,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (!sniperScope) IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
           if (sniperScope) const IgnorePointer(child: _SniperScope()),
 
+          // level line: only shows up when the phone is noticeably tilted
           IgnorePointer(
             child: ListenableBuilder(
               listenable: _motion,
-              builder: (_, __) => CustomPaint(size: size, painter: LevelPainter(_motion.roll)),
+              builder: (_, __) => (_motion.roll * 180 / math.pi).abs() > 4
+                  ? CustomPaint(size: size, painter: LevelPainter(_motion.roll))
+                  : const SizedBox.shrink(),
             ),
           ),
           if (!sniperScope)
@@ -716,14 +772,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (_hitT < 1)
             Center(child: IgnorePointer(child: CustomPaint(size: const Size(60, 60), painter: HitMarkerPainter(_hitKill ? kHudRed : kHudWhite, _hitT)))),
           if (_banner.isNotEmpty)
-            Align(alignment: const Alignment(0, 0.22), child: IgnorePointer(child: Text(_banner, style: teko(30, color: _bannerColor)))),
+            Align(alignment: const Alignment(0, 0.2), child: IgnorePointer(child: Text(_banner, style: teko(28, color: _bannerColor)))),
 
-          // ---------- minimal HUD ----------
+          // ---------- HUD (PUBG-style layout) ----------
+          // top centre: compass
           Positioned(
-            top: 8 + pad.top,
-            left: size.width * 0.33,
-            right: size.width * 0.33,
-            height: 34,
+            top: 6 + pad.top,
+            left: size.width * 0.34,
+            right: size.width * 0.34,
+            height: 32,
             child: IgnorePointer(
               child: ListenableBuilder(
                 listenable: _motion,
@@ -731,80 +788,127 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               ),
             ),
           ),
-          Positioned(
-            top: 10 + pad.top,
-            right: 16 + pad.right,
-            child: IgnorePointer(
-              child: _s == null
-                  ? Text.rich(
-                      TextSpan(children: [
-                        TextSpan(text: 'HITS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
-                        TextSpan(text: '$_hits/$_shots  ', style: teko(22)),
-                        TextSpan(text: 'HS ', style: teko(18, color: kHudDim, w: FontWeight.w500)),
-                        TextSpan(text: '$_heads', style: teko(22, color: kHudRed)),
-                      ]),
-                      textDirection: TextDirection.ltr,
-                    )
-                  : _ScoreBoard(session: _s!),
-            ),
-          ),
-          if (_feed.isNotEmpty)
-            Positioned(
-              top: 50 + pad.top,
-              right: 16 + pad.right,
-              child: IgnorePointer(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [for (final f in _feed) Text(f.text, style: rubik(14))],
-                ),
-              ),
-            ),
+          // top left: menu
           Positioned(
             top: 8 + pad.top,
             left: 12 + pad.left,
-            child: HudButton(size: 38, onTap: () => Navigator.of(context).pop(), child: const Icon(Icons.close, color: kHudWhite, size: 18)),
-          ),
-          Positioned(left: 18 + pad.left, bottom: 12, child: IgnorePointer(child: HealthPanel(
-                hp: _s != null && _s!.mode == GameMode.hp ? (_s!.me?.hp ?? 100) : 100,
-                name: _s != null && _s!.mode == GameMode.hits ? '${widget.playerName} · ${_s!.me?.hits ?? 0}/${_s!.target}' : widget.playerName,
-              ))),
-          Positioned(
-            left: 18 + pad.left,
-            bottom: 60,
-            child: IgnorePointer(
-              child: AmmoPanel(weapon: weapon, ammo: _ammo[weapon.id]!, reserve: _reserve[weapon.id]!, reloading: _reloading),
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).pop(),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(6)),
+                child: const Icon(Icons.menu, color: kHudWhite, size: 20),
+              ),
             ),
           ),
+          // top right: minimap + score
+          Positioned(
+            top: 8 + pad.top,
+            right: 12 + pad.right,
+            child: IgnorePointer(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (_s != null)
+                    CustomPaint(
+                      size: const Size(104, 104),
+                      painter: _RadarPainter(session: _s!, me: _geo?.last, heading: _motion.heading, pings: _pings, gpsStatus: _geo?.status ?? ''),
+                    ),
+                  const SizedBox(height: 4),
+                  _s == null
+                      ? Text.rich(
+                          TextSpan(children: [
+                            TextSpan(text: 'HITS ', style: teko(16, color: kHudDim, w: FontWeight.w500)),
+                            TextSpan(text: '$_hits/$_shots  ', style: teko(20)),
+                            TextSpan(text: 'HS ', style: teko(16, color: kHudDim, w: FontWeight.w500)),
+                            TextSpan(text: '$_heads', style: teko(20, color: kHudRed)),
+                          ]),
+                          textDirection: TextDirection.ltr,
+                        )
+                      : _ScoreBoard(session: _s!),
+                  for (final f in _feed) Text(f.text, style: rubik(12)),
+                ],
+              ),
+            ),
+          ),
+          // bottom centre: health bar + weapon slot (tap = switch weapon)
+          Positioned(
+            bottom: 8,
+            left: size.width * 0.33,
+            right: size.width * 0.33,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    GestureDetector(
+                      onTap: _nextWeapon,
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0x66000000),
+                          border: Border.all(color: const Color(0x55FFFFFF)),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+                          SizedBox(width: 62, child: Image.asset(weapon.thumb, fit: BoxFit.contain)),
+                          const SizedBox(width: 8),
+                          Text('${_ammo[weapon.id]}', style: teko(26, color: _ammo[weapon.id]! <= weapon.mag ~/ 4 ? kHudRed : kHudWhite)),
+                          Text(' | ${_reserve[weapon.id]}', style: teko(18, color: kHudDim, w: FontWeight.w500)),
+                          const SizedBox(width: 6),
+                          const Icon(Icons.swap_vert, size: 16, color: kHudDim),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: _reload,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: _reloading ? const Color(0x55F2A900) : const Color(0x66000000),
+                          border: Border.all(color: const Color(0x55FFFFFF)),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Icon(Icons.autorenew, color: kHudWhite, size: 22),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                IgnorePointer(child: _HealthBar(hp: _s != null && _s!.mode == GameMode.hp ? (_s!.me?.hp ?? 100) : 100)),
+              ],
+            ),
+          ),
+          // right: fire + scope
+          Positioned(
+            right: 28 + pad.right,
+            bottom: size.height * 0.2,
+            child: HudButton(size: 86, ring: const Color(0x66FFFFFF), onDown: _startFire, onUp: _stopFire, child: const BulletIcon(size: 34)),
+          ),
+          Positioned(
+            right: 126 + pad.right,
+            bottom: size.height * 0.2 + 70,
+            child: HudButton(size: 52, active: _ads, onTap: () => _setAds(!_ads), child: const Icon(Icons.center_focus_strong, color: kHudWhite, size: 24)),
+          ),
+          // left: second fire button
+          Positioned(
+            left: 36 + pad.left,
+            bottom: size.height * 0.34,
+            child: HudButton(size: 66, ring: const Color(0x44FFFFFF), onDown: _startFire, onUp: _stopFire, child: const BulletIcon(size: 26)),
+          ),
 
-          // ---------- controls (right thumb) ----------
-          Positioned(
-            right: 24 + pad.right,
-            bottom: size.height * 0.24,
-            child: HudButton(size: 92, ring: const Color(0x88FF3B47), onDown: _startFire, onUp: _stopFire, child: const BulletIcon(size: 38)),
-          ),
-          Positioned(
-            right: 132 + pad.right,
-            bottom: size.height * 0.24 + 54,
-            child: HudButton(size: 54, active: _ads, onTap: () => _setAds(!_ads), child: Text('ADS', style: teko(20))),
-          ),
-          Positioned(
-            right: 124 + pad.right,
-            bottom: size.height * 0.24 - 26,
-            child: HudButton(size: 46, active: _reloading, onTap: _reload, child: const Icon(Icons.autorenew, color: kHudWhite, size: 22)),
-          ),
-          Positioned(
-            right: 30 + pad.right,
-            bottom: size.height * 0.24 + 112,
-            child: HudButton(size: 46, onTap: _nextWeapon, child: const Icon(Icons.swap_horiz, color: kHudWhite, size: 22)),
-          ),
-
-          if (_s != null && _s!.mode == GameMode.hp && (_s!.me?.hp ?? 100) < 35 && _s!.me?.alive != false)
+          if (_s != null && _s!.mode == GameMode.hp && (_s!.me?.hp ?? 100) < 30 && _s!.me?.alive != false)
             IgnorePointer(
               child: Opacity(
-                opacity: 0.35 + 0.25 * math.sin(DateTime.now().millisecondsSinceEpoch / 180),
+                opacity: 0.25 + 0.2 * math.sin(DateTime.now().millisecondsSinceEpoch / 180),
                 child: const DecoratedBox(
                   decoration: BoxDecoration(
-                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00FF0000), Color(0x99B00000)], stops: [0.55, 1]),
+                    gradient: RadialGradient(radius: 1.05, colors: [Color(0x00FF0000), Color(0x88A00000)], stops: [0.6, 1]),
                   ),
                 ),
               ),
@@ -822,25 +926,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 ),
               ),
             ),
-          if (_s != null)
-            Positioned(
-              top: 54 + pad.top,
-              left: 12 + pad.left,
-              child: IgnorePointer(
-                child: CustomPaint(
-                  size: const Size(112, 112),
-                  painter: _RadarPainter(session: _s!, me: _geo?.last, heading: _motion.heading, pings: _pings, gpsStatus: _geo?.status ?? ''),
-                ),
-              ),
-            ),
           if (_hurtT < 1)
             IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
                     radius: 1.0,
-                    colors: [const Color(0x00FF0000), Color.fromRGBO(200, 0, 0, 0.55 * (1 - _hurtT))],
-                    stops: const [0.45, 1],
+                    colors: [const Color(0x00FF0000), Color.fromRGBO(200, 0, 0, _hurtAmt * (1 - _hurtT))],
+                    stops: const [0.7, 1],
                   ),
                 ),
               ),
@@ -1099,4 +1192,22 @@ class _RadarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RadarPainter old) => true;
+}
+
+
+/// Thin PUBG-style health bar.
+class _HealthBar extends StatelessWidget {
+  final double hp;
+  const _HealthBar({required this.hp});
+
+  @override
+  Widget build(BuildContext context) {
+    final col = hp > 50 ? kHudWhite : (hp > 25 ? kHudGold : kHudRed);
+    return Container(
+      height: 8,
+      decoration: BoxDecoration(color: const Color(0x55000000), border: Border.all(color: const Color(0x55FFFFFF))),
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(widthFactor: (hp / 100).clamp(0.0, 1.0), child: Container(color: col)),
+    );
+  }
 }

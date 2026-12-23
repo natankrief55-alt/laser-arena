@@ -270,6 +270,8 @@ class MatchSession extends ChangeNotifier {
         if (v is! Map) return Transaction.abort();
         final m = Map<String, Object?>.from(v);
         if (m['alive'] == false) return Transaction.abort();
+        final since = DateTime.now().millisecondsSinceEpoch - ((m['respawnAt'] ?? 0) as num).toInt();
+        if (since >= 0 && since < 2000) return Transaction.abort(); // just respawned: protected
         var hp = ((m['hp'] ?? 100) as num).toDouble() - damage;
         m['hitsTaken'] = ((m['hitsTaken'] ?? 0) as num).toInt() + 1;
         if (hp <= 0) {
