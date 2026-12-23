@@ -800,18 +800,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (w.id == 'shotgun') {
       final shells = math.max(1, math.min(4, math.min(w.mag - _ammo[w.id]!, _reserve[w.id]!)));
       _wc.startReload(ms, cycles: shells);
-      for (var i = 0; i < shells; i++) {
-        at(0.14 + (i + 0.52) * 0.7 / shells, 'mag_in', vol: .8, buzz: true);
+      // the rendered animation pushes two shells; the sound follows it
+      for (var i = 0; i < 2; i++) {
+        at(0.16 + (i + 0.55) * 0.68 / 2, 'mag_in', vol: .8, buzz: true);
       }
       at(0.87, 'rack', buzz: true);
     } else if (w.boltAction) {
       at(0.08, 'bolt', vol: .7);
-      at(0.2, 'mag_out');
-      at(0.6, 'mag_in', buzz: true);
+      at(0.19, 'mag_out');
+      at(0.63, 'mag_in', buzz: true);
       at(0.81, 'bolt', buzz: true);
     } else {
-      at(0.2, 'mag_out');
-      at(0.6, 'mag_in', buzz: true);
+      at(0.19, 'mag_out');
+      at(0.63, 'mag_in', buzz: true);
       if (w.id == 'pistol') {
         at(0.81, 'mag_out', vol: .6); // slide release
       } else {

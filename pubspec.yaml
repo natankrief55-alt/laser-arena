@@ -1,7 +1,7 @@
 name: laser_arena
 description: "זירת לייזר - משחק יריות AR דרך המצלמה"
 publish_to: none
-version: 0.6.0+1
+version: 0.7.0+1
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -30,7 +30,10 @@ flutter:
     - assets/sfx/
     - assets/weapons/
     - assets/fx/
-    - assets/vm/
+    - assets/anim/pistol/
+    - assets/anim/rifle/
+    - assets/anim/shotgun/
+    - assets/anim/sniper/
   fonts:
     - family: Rubik
       fonts:

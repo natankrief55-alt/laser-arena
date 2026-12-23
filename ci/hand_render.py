@@ -23,7 +23,7 @@ debug = A[6] if len(A) > 6 else ''
 layer = ''
 if debug.startswith('L:'):
     layer, debug = debug[2:], ''
-if layer in ('lhand', 'lhandE'):
+if layer in ('lhand', 'lhandE', 'anim'):
     pose_name = 'lhand'
 W = cfg_all[wid]
 P = dict(W)
@@ -317,8 +317,8 @@ for poly in gun.data.polygons:
     poly.use_smooth = False
 
 # optional separate magazine for the reload (a box cut from the gun's magazine well)
-mag_cfg = P.get('mag') if layer in ('mag', 'lhand') else None
-if layer == 'nomag' and W.get('mag_region'):
+mag_cfg = P.get('mag') if layer in ('mag', 'lhand', 'anim') else None
+if layer in ('nomag', 'anim') and W.get('mag_region'):
     lo, hi = W['mag_region']
     import bmesh
     bmx = bmesh.new()
@@ -481,7 +481,9 @@ if P.get('magwell'):
     print('MAGWELL', round(mw.x, 4), round((1 - mw.y) * (1 + PAD), 4))
 gp = world_to_camera_view(sc, cam, GW @ Vector(P.get('pivot', (0, 0, 0))))
 print('PIVOT', round(gp.x, 4), round((1 - gp.y) * (1 + PAD), 4))
-if out != 'NONE':
+if layer == 'anim':
+    exec(open('/home/claude/assets-src/anim_hook.py').read())
+if out != 'NONE' and layer != 'anim':
     if debug:
         bg.inputs['Strength'].default_value = 1
         sc.render.film_transparent = False

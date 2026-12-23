@@ -452,7 +452,7 @@ class _HomeScreenState extends State<HomeScreen> {
               label: 'SOLO',
               sub: 'אימון לבד מול מטרות',
               colors: const [Color(0xFFFFB347), Color(0xFFE8572C), Color(0xFF8E2C1A)],
-              icon: Icons.track_changes,
+              art: Image.asset('assets/fx/drone0.png', fit: BoxFit.contain),
               onTap: _practice,
             ),
           ),
@@ -462,7 +462,7 @@ class _HomeScreenState extends State<HomeScreen> {
               label: 'FREE FOR ALL',
               sub: 'כל אחד לעצמו',
               colors: const [Color(0xFFFF8E7A), Color(0xFFE8455A), Color(0xFF7A1F3E)],
-              icon: Icons.person_pin_circle_outlined,
+              art: Transform.rotate(angle: -0.12, child: Image.asset(weapons[1].thumb, fit: BoxFit.contain)),
               onTap: () => setState(() {
                 _teams = false;
                 _sub = _Sub.room;
@@ -475,7 +475,10 @@ class _HomeScreenState extends State<HomeScreen> {
               label: 'TEAMS',
               sub: 'אדומים מול כחולים',
               colors: const [Color(0xFF6E7BFF), Color(0xFF4636B8), Color(0xFF241B5E)],
-              icon: Icons.groups_2_outlined,
+              art: Stack(fit: StackFit.expand, children: [
+                Transform.rotate(angle: 0.5, child: Image.asset(weapons[0].thumb, fit: BoxFit.contain)),
+                Transform(alignment: Alignment.center, transform: Matrix4.rotationZ(-0.5)..scale(-1.0, 1.0, 1.0), child: Image.asset(weapons[0].thumb, fit: BoxFit.contain)),
+              ]),
               onTap: () => setState(() {
                 _teams = true;
                 _sub = _Sub.room;
@@ -610,29 +613,25 @@ class _HomeScreenState extends State<HomeScreen> {
               },
               child: Container(
                 width: 150,
-                margin: const EdgeInsets.only(left: 8),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [_rarityColor[j].withValues(alpha: 0.85), _rarityColor[j].withValues(alpha: 0.45)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                  border: Border.all(color: j == i ? Colors.white : Colors.white24, width: j == i ? 2 : 1),
-                ),
-                child: Stack(children: [
-                  Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 16), child: Image.asset(weapons[j].thumb, fit: BoxFit.contain))),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: Container(
-                      color: const Color(0x99000000),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                margin: const EdgeInsets.only(left: 10),
+                child: GlossCard(
+                  colors: [_rarityColor[j], Color.lerp(_rarityColor[j], Colors.black, 0.45)!],
+                  selected: j == i,
+                  skew: -0.12,
+                  child: Stack(children: [
+                    Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 18), child: Image.asset(weapons[j].thumb, fit: BoxFit.contain))),
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 2,
                       child: Row(textDirection: TextDirection.ltr, children: [
-                        Text(weapons[j].code, style: title(14)),
+                        Text(weapons[j].code, style: title(16)),
                         const Spacer(),
-                        Text(_rarity[j], style: teko(10, color: Colors.white70, w: FontWeight.w500)),
+                        Text(_rarity[j], style: teko(11, color: Colors.white, w: FontWeight.w500)),
                       ]),
                     ),
-                  ),
-                  if (j == i) const Positioned(top: 4, left: 4, child: Icon(Icons.check_box, size: 16, color: Colors.white)),
-                ]),
+                  ]),
+                ),
               ),
             ),
         ]),
@@ -702,8 +701,10 @@ class _HomeScreenState extends State<HomeScreen> {
           for (var i = 0; i < _packs.length; i++)
             Expanded(
               child: Container(
-                margin: const EdgeInsets.only(left: 8),
-                color: kPanel,
+                margin: const EdgeInsets.only(left: 10),
+                child: GlossCard(
+                colors: const [Color(0xFF26407A), Color(0xFF15254D)],
+                skew: -0.05,
                 padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
                 child: Column(children: [
                   Expanded(
@@ -716,6 +717,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 4),
                   SlantButton(label: '₪${_packs[i].$2.toStringAsFixed(2)}', color: kBlue, height: 30, fontSize: 16, onTap: () => _buyPack(_packs[i].$1, _packs[i].$2)),
                 ]),
+              ),
               ),
             ),
         ]),
@@ -831,30 +833,42 @@ class _FloatingGunState extends State<_FloatingGun> with SingleTickerProviderSta
 class _ModeCard extends StatelessWidget {
   final String label, sub;
   final List<Color> colors;
-  final IconData icon;
+  final Widget art;
   final VoidCallback onTap;
-  const _ModeCard({required this.label, required this.sub, required this.colors, required this.icon, required this.onTap});
+  const _ModeCard({required this.label, required this.sub, required this.colors, required this.art, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: colors),
-          border: Border(bottom: BorderSide(color: colors.first, width: 3)),
-        ),
+      child: GlossCard(
+        colors: colors,
+        skew: -0.06,
         child: Stack(children: [
           Positioned.fill(child: CustomPaint(painter: _HillsPainter(colors.last))),
-          Center(child: Icon(icon, size: 70, color: Colors.white.withValues(alpha: 0.9))),
+          // sun glow
+          Positioned(
+            right: 18,
+            top: 14,
+            child: Container(
+              width: 70,
+              height: 70,
+              decoration: const BoxDecoration(shape: BoxShape.circle, gradient: RadialGradient(colors: [Color(0xAAFFF1C9), Color(0x00FFF1C9)])),
+            ),
+          ),
+          Positioned(left: 10, right: 10, top: 12, bottom: 58, child: art),
           Positioned(
             left: 0,
             right: 0,
-            bottom: 10,
-            child: Column(children: [
-              Text(label, style: title(30)),
-              Text(sub, style: rubik(11, color: Colors.white70, w: FontWeight.w400)),
-            ]),
+            bottom: 0,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+              decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0x99000000)])),
+              child: Column(children: [
+                Text(label, style: title(32).copyWith(shadows: const [Shadow(color: Color(0x99000000), blurRadius: 8, offset: Offset(2, 2))])),
+                Text(sub, style: rubik(11, color: Colors.white, w: FontWeight.w400)),
+              ]),
+            ),
           ),
         ]),
       ),
@@ -876,7 +890,7 @@ class _HillsPainter extends CustomPainter {
       ..lineTo(size.width, size.height)
       ..close();
     canvas.drawPath(p, Paint()..color = c.withValues(alpha: 0.85));
-    canvas.drawCircle(Offset(size.width * 0.22, size.height * 0.22), size.width * 0.09, Paint()..color = const Color(0x55FFF2C0));
+    
   }
 
   @override

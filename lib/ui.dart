@@ -128,6 +128,9 @@ class _SlantPainter extends CustomPainter {
       ..lineTo(size.width - cut, size.height)
       ..lineTo(0, size.height)
       ..close();
+    canvas.drawPath(path.shift(const Offset(0, 4)), Paint()
+      ..color = color.withValues(alpha: 0.45)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10));
     canvas.drawPath(path.shift(const Offset(0, 3)), Paint()..color = const Color(0x55000000));
     canvas.drawPath(
       path,
@@ -138,7 +141,26 @@ class _SlantPainter extends CustomPainter {
           colors: [Color.lerp(color, Colors.white, 0.12)!, color, Color.lerp(color, Colors.black, 0.15)!],
         ).createShader(Offset.zero & size),
     );
-    canvas.drawLine(const Offset(0, 1), Offset(size.width, 1), Paint()..color = const Color(0x33FFFFFF));
+    canvas.save();
+    canvas.clipPath(path);
+    final sp = Paint()
+      ..color = const Color(0x12FFFFFF)
+      ..strokeWidth = 5;
+    for (var x = -size.height; x < size.width; x += 13) {
+      canvas.drawLine(Offset(x, size.height), Offset(x + size.height * 0.7, 0), sp);
+    }
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width, size.height * 0.5),
+      Paint()
+        ..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x40FFFFFF), Color(0x05FFFFFF)])
+            .createShader(Rect.fromLTWH(0, 0, size.width, size.height * 0.5)),
+    );
+    canvas.restore();
+    canvas.drawPath(path, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = const Color(0x55FFFFFF));
+    canvas.drawLine(const Offset(0, 1), Offset(size.width, 1), Paint()..color = const Color(0x66FFFFFF));
   }
 
   @override
@@ -220,7 +242,7 @@ class BarIcon extends StatelessWidget {
         width: 32,
         height: 30,
         decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0x22FFFFFF))),
-        child: Icon(icon, size: 18, color: color),
+        child: Directionality(textDirection: TextDirection.ltr, child: Icon(icon, size: 18, color: color)),
       ),
     );
   }
@@ -273,5 +295,88 @@ class StatBar extends StatelessWidget {
         }),
       ]),
     );
+  }
+}
+
+/// Diagonal light stripes + gloss used on cards and buttons.
+class StripesPainter extends CustomPainter {
+  final double alpha;
+  final double spacing;
+  StripesPainter({this.alpha = 0.07, this.spacing = 14});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = Colors.white.withValues(alpha: alpha)
+      ..strokeWidth = spacing * 0.35;
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    for (var x = -size.height; x < size.width + size.height; x += spacing) {
+      canvas.drawLine(Offset(x, size.height), Offset(x + size.height * 0.7, 0), p);
+    }
+    // gloss on the top half
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width, size.height * 0.45),
+      Paint()
+        ..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x33FFFFFF), Color(0x00FFFFFF)])
+            .createShader(Rect.fromLTWH(0, 0, size.width, size.height * 0.45)),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant StripesPainter old) => false;
+}
+
+/// A premium card: colour gradient, stripes, gloss, light edge, glow.
+class GlossCard extends StatelessWidget {
+  final List<Color> colors;
+  final Widget child;
+  final Color? glow;
+  final double skew;
+  final bool selected;
+  final EdgeInsets padding;
+  const GlossCard({super.key, required this.colors, required this.child, this.glow, this.skew = -0.1, this.selected = false, this.padding = EdgeInsets.zero});
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform(
+      alignment: Alignment.center,
+      transform: Matrix4.skewX(skew),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+          border: Border.all(color: selected ? const Color(0xFFFFD34D) : Colors.white.withValues(alpha: 0.28), width: selected ? 2.4 : 1.2),
+          boxShadow: [
+            BoxShadow(color: (glow ?? colors.first).withValues(alpha: selected ? 0.6 : 0.35), blurRadius: selected ? 22 : 14, spreadRadius: -2),
+            const BoxShadow(color: Color(0x66000000), blurRadius: 8, offset: Offset(0, 4)),
+          ],
+        ),
+        child: Stack(fit: StackFit.passthrough, children: [
+          Positioned.fill(child: CustomPaint(painter: StripesPainter())),
+          Transform(alignment: Alignment.center, transform: Matrix4.skewX(-skew), child: Padding(padding: padding, child: child)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Big outlined italic number, like "01" on the lobby cards.
+class SlotNumber extends StatelessWidget {
+  final String text;
+  final double size;
+  final Color color;
+  const SlotNumber(this.text, {super.key, this.size = 44, this.color = Colors.white});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = teko(size).copyWith(fontStyle: FontStyle.italic, height: 1, letterSpacing: -1);
+    return Stack(children: [
+      Text(text, style: base.copyWith(foreground: Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..color = const Color(0xFF0B1636))),
+      Text(text, style: base.copyWith(color: color, shadows: const [Shadow(color: Color(0x88000000), blurRadius: 6, offset: Offset(2, 2))])),
+    ]);
   }
 }

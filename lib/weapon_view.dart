@@ -155,8 +155,12 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     super.didChangeDependencies();
     final vm = viewmodels[widget.weapon.id];
     if (vm == null) return;
-    for (final l in [vm.idle, vm.nomag, vm.mag, vm.lhand, vm.lhandE]) {
-      if (l != null) precacheImage(AssetImage(l.asset), context);
+    precacheImage(AssetImage(vm.idle.asset), context);
+    final seq = vm.reload;
+    if (seq != null) {
+      for (var i = 0; i < seq.frames; i++) {
+        precacheImage(AssetImage(seq.frame(i)), context);
+      }
     }
   }
 
@@ -198,7 +202,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     final vm = viewmodels[w.id];
     if (vm == null) return const SizedBox.shrink();
     final c = widget.controller;
-    final rp = _reloadPose(c.reloadProgress, w.id, c.reloadCycles);
+    final rp = vm.reload != null ? _ReloadPose() : _reloadPose(c.reloadProgress, w.id, c.reloadCycles);
 
     return LayoutBuilder(builder: (context, box) {
       final sw = box.maxWidth, sh = box.maxHeight;
@@ -249,37 +253,24 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       }
 
       final layers = <Widget>[];
-      // old magazine falling out (behind the gun)
-      if (rp.oldMag >= 0 && vm.mag != null) {
-        final f = rp.oldMag;
-        final r = place(vm.mag!.r);
-        layers.add(Positioned.fromRect(
-          rect: r.shift(Offset(f * fw * 0.03, f * f * fh * 0.9)),
-          child: Transform.rotate(
-            angle: f * 0.7,
-            child: Opacity(
-              opacity: (1 - _ease((f - 0.6) / 0.4)).clamp(0.0, 1.0),
-              child: Image.asset(vm.mag!.asset, fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true),
-            ),
-          ),
-        ));
-      }
-      // gun with the right hand
-      final gunLayer = rp.noMag && vm.nomag != null ? vm.nomag! : vm.idle;
-      layers.add(img(gunLayer));
-      // left hand bringing the new magazine / shell (masked by the gun at its end pose)
-      if (rp.hand >= 0) {
-        final l = rp.handEmpty ? vm.lhandE : vm.lhand;
-        final off = Offset(-fw * 0.16, fh * 0.75) * (1 - rp.hand);
-        final r = place(l.r).shift(off);
-        layers.add(Positioned.fromRect(
-          rect: r,
-          child: Transform.rotate(
-            angle: (1 - rp.hand) * -0.5,
-            alignment: Alignment.topCenter,
-            child: Image.asset(l.asset, fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true),
-          ),
-        ));
+      final seq = vm.reload;
+      final rpT = c.reloadProgress;
+      if (c.reloading && seq != null && rpT > 0 && rpT < 1) {
+        // the reload is a real 3D animation: play its frames, blending neighbours
+        final f = rpT * (seq.frames - 1);
+        final i0 = f.floor().clamp(0, seq.frames - 1);
+        final i1 = math.min(seq.frames - 1, i0 + 1);
+        final k = f - i0;
+        final r = place(seq.rect);
+        layers.add(Positioned.fromRect(rect: r, child: Image.asset(seq.frame(i0), fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true)));
+        if (k > 0.01) {
+          layers.add(Positioned.fromRect(
+            rect: r,
+            child: Opacity(opacity: k, child: Image.asset(seq.frame(i1), fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true)),
+          ));
+        }
+      } else {
+        layers.add(img(vm.idle));
       }
       // muzzle flash
       if (_flash > 0) {
