@@ -8,7 +8,7 @@ class Sfx {
   static final Sfx instance = Sfx._();
   Sfx._();
 
-  final List<AudioPlayer> _players = List.generate(8, (_) => AudioPlayer());
+  final List<AudioPlayer> _players = List.generate(12, (_) => AudioPlayer());
   final _rng = math.Random();
   int _next = 0;
   bool _ready = false;

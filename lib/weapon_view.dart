@@ -6,12 +6,50 @@ import 'package:flutter/scheduler.dart';
 import 'motion.dart';
 import 'weapons.dart';
 
+/// Rendered reload poses (gun rolled onto its side and lowered), each as
+/// [left, top, width, height] in the 16:9 render frame.
+const Map<String, List<List<double>>> _reloadPoses = {
+  'rifle': [
+    [0.5391, 0.5222, 0.1641, 0.4778],
+    [0.5398, 0.5639, 0.1812, 0.4361],
+    [0.5375, 0.6028, 0.157, 0.3972],
+  ],
+  'pistol': [
+    [0.5219, 0.6306, 0.1547, 0.3694],
+    [0.5164, 0.6903, 0.1391, 0.3097],
+    [0.5133, 0.7569, 0.1211, 0.2431],
+  ],
+  'shotgun': [
+    [0.5227, 0.5514, 0.1391, 0.4486],
+    [0.518, 0.5569, 0.1211, 0.4431],
+    [0.5195, 0.5764, 0.1039, 0.4236],
+  ],
+  'sniper': [
+    [0.5188, 0.5444, 0.1703, 0.4556],
+    [0.5188, 0.5431, 0.1391, 0.4569],
+    [0.518, 0.5556, 0.1281, 0.4444],
+  ],
+};
+
 /// Drives the first-person weapon: recoil, muzzle flash, ejected shells,
 /// reload and aim-down-sights, plus idle sway from the gyroscope.
 class WeaponController extends ChangeNotifier {
   int shotId = 0;
   bool reloading = false;
   bool ads = false;
+  DateTime _reloadStart = DateTime.fromMillisecondsSinceEpoch(0);
+  int _reloadMs = 1;
+
+  /// 0..1 through the current reload, 0 when not reloading.
+  double get reloadProgress =>
+      reloading ? (DateTime.now().difference(_reloadStart).inMilliseconds / _reloadMs).clamp(0.0, 1.0) : 0;
+
+  void startReload(int ms) {
+    _reloadStart = DateTime.now();
+    _reloadMs = math.max(1, ms);
+    reloading = true;
+    notifyListeners();
+  }
 
   void fire() {
     shotId++;
@@ -133,9 +171,48 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     setState(() {});
   }
 
+  bool _precached = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_precached) return;
+    _precached = true;
+    for (final id in _reloadPoses.keys) {
+      for (var i = 1; i <= 3; i++) {
+        precacheImage(AssetImage('assets/weapons/${id}_r$i.png'), context);
+      }
+    }
+  }
+
+  /// How far into the reload pose we are (0 = ready, 1 = fully rolled).
+  static double _poseLevel(double t) {
+    double ease(double x) => x * x * (3 - 2 * x);
+    if (t <= 0) return 0;
+    if (t < 0.18) return ease(t / 0.18);
+    if (t < 0.72) return 1;
+    if (t < 0.92) return 1 - ease((t - 0.72) / 0.2);
+    return 0;
+  }
+
+  /// Small jolts at the moments the magazine comes out, goes in and the
+  /// bolt is racked, so the reload reads as physical.
+  static double _jolt(double t) {
+    double bump(double at, double width, double amp) {
+      final d = (t - at) / width;
+      return d.abs() >= 1 ? 0 : amp * math.cos(d * math.pi / 2);
+    }
+
+    return bump(0.27, 0.06, 0.05) - bump(0.6, 0.05, 0.07) + bump(0.86, 0.04, 0.06);
+  }
+
   @override
   Widget build(BuildContext context) {
     final w = widget.weapon;
+    final rp = widget.controller.reloadProgress;
+    final level = _poseLevel(rp);
+    final poses = _reloadPoses[w.id];
+    final pose = poses == null || level < 0.12 ? 0 : (level < 0.45 ? 1 : (level < 0.8 ? 2 : 3));
     return LayoutBuilder(builder: (context, box) {
       final sw = box.maxWidth, sh = box.maxHeight;
       // the renders are 16:9; fit that frame to the screen width, bottom-aligned
@@ -144,13 +221,17 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final frameTop = sh - fh;
       final gx = (fw - sw) / 2;
       final rect = Rect.fromLTWH(w.left * fw - gx, frameTop + w.top * fh, w.width * fw, w.height * fh);
+      final pr = pose == 0 ? null : poses![pose - 1];
+      final spriteRect = pr == null ? rect : Rect.fromLTWH(pr[0] * fw - gx, frameTop + pr[1] * fh, pr[2] * fw, pr[3] * fh);
+      final sprite = pose == 0 ? w.sprite : 'assets/weapons/${w.id}_r$pose.png';
 
       final kick = _kick.clamp(-0.5, 2.0);
       final breathe = math.sin(_t * 1.6) * 0.005 * sh;
       final sx = (-_swayX * 0.025 * sw).clamp(-sw * 0.03, sw * 0.03);
       final sy = (_swayY * 0.025 * sh).clamp(-sh * 0.03, sh * 0.03);
-      final drop = (_reload * 0.45 + (1 - _swap) * 0.8) * rect.height;
-      final tilt = _reload * 0.25 + (1 - _swap) * 0.2;
+      // rendered poses do most of the reload; keep a little drop + the jolts
+      final drop = (level * 0.12 + _jolt(rp) + (1 - _swap) * 0.8) * rect.height + (poses == null ? _reload * 0.45 * rect.height : 0);
+      final tilt = (poses == null ? _reload * 0.25 : level * 0.05) + (1 - _swap) * 0.2;
       final adsDy = _ads * rect.height * 0.12;
 
       final dx = kick * w.recoilKick * sw * 0.5 + sx;
@@ -183,7 +264,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
               ),
             ),
           Positioned.fromRect(
-            rect: rect,
+            rect: spriteRect,
             child: Transform.translate(
               offset: Offset(dx, dy),
               child: Transform.rotate(
@@ -195,7 +276,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      Image.asset(w.sprite, width: rect.width, height: rect.height, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+                      Image.asset(sprite, width: spriteRect.width, height: spriteRect.height, fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
                       for (final s in _shells)
                         Positioned(
                           left: s.p.dx * rect.width,

@@ -1,0 +1,3 @@
+mag_out, mag_in, rack, pin, throw: built from Kenney "RPG Audio" (CC0, kenney.nl).
+explosion: layered from Zuujis free game assets (CC0) and Kenney "Sci-Fi Sounds" (CC0).
+Gunshots: Free Firearm Sound Library (CC0).

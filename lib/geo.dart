@@ -70,6 +70,14 @@ class Geo {
     return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
   }
 
+  /// The point [dist] metres from (lat, lng) along compass [bearingDeg].
+  static (double, double) destination(double lat, double lng, double bearingDeg, double dist) {
+    final d = dist / _r, b = _rad(bearingDeg), p1 = _rad(lat), l1 = _rad(lng);
+    final p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b));
+    final l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * math.sin(p2));
+    return (p2 * 180 / math.pi, l2 * 180 / math.pi);
+  }
+
   /// Smallest signed difference a - b in degrees, -180..180.
   static double angleDiff(double a, double b) {
     var d = (a - b) % 360;

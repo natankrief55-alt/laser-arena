@@ -10,6 +10,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 class Motion extends ChangeNotifier {
   double roll = 0; // radians, + = world-up leans to screen right
   double heading = 0; // degrees 0..360, 0 = north
+  double pitch = 0; // camera elevation in degrees: + looking up, -90 = straight at the floor
   double swayX = 0, swayY = 0; // smoothed angular velocity for gun sway
   bool hasCompass = false;
 
@@ -27,6 +28,8 @@ class Motion extends ChangeNotifier {
           _acc[2] + a * (e.z - _acc[2]),
         ];
         roll = math.atan2(-_acc[1], _acc[0]);
+        final gn = math.sqrt(_acc[0] * _acc[0] + _acc[1] * _acc[1] + _acc[2] * _acc[2]);
+        if (gn > 1) pitch = math.asin((-_acc[2] / gn).clamp(-1.0, 1.0)) * 180 / math.pi;
         _updateHeading();
         notifyListeners();
       }, onError: (_) {}));

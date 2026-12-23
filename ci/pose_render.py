@@ -16,6 +16,9 @@ out = sys.argv[3]
 res = int(sys.argv[4]) if len(sys.argv) > 4 else 360
 samples = int(sys.argv[5]) if len(sys.argv) > 5 else 24
 cfg = cfg_all[wid]
+phase = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0
+import math as _m
+ramp = _m.sin(_m.pi * phase) ** 0.8 if phase > 0 else 0.0
 cam_cfg = cfg_all['_camera']
 
 bpy.ops.wm.open_mainfile(filepath='/home/claude/assets-src/arms/arms.blend')
@@ -25,9 +28,13 @@ arm = [o for o in bpy.data.objects if o.type == 'ARMATURE'][0]
 body = [o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith('arms')][0]
 
 # ---- gun placement ----
-gun.location = Vector(cfg['gun_loc'])
+gun.location = Vector(cfg['gun_loc']) + Vector((-0.25 * ramp, -0.3 * ramp, -0.55 * ramp))
 gun.rotation_mode = 'XYZ'
-gun.rotation_euler = Euler([math.radians(a) for a in cfg['gun_rot']])
+_r = list(cfg['gun_rot'])
+_r[0] += 12 * ramp   # muzzle up
+_r[1] += 38 * ramp   # roll the gun onto its side, like checking the mag
+_r[2] += 10 * ramp
+gun.rotation_euler = Euler([math.radians(a) for a in _r])
 bpy.context.view_layer.update()
 GW = gun.matrix_world
 
@@ -58,7 +65,11 @@ for side in ('r', 'l'):
         pb = arm.pose.bones[f'wrist_ik.{side}']
         pb.location = Vector((0, -6, -6))
         continue
-    place_hand(side, h['pt'], h['rot'], h.get('off', (0, 0, 0)))
+    off = Vector(h.get('off', (0, 0, 0)))
+    if side == 'l' and phase > 0:
+        drop = _m.sin(_m.pi * min(1.0, phase * 1.25)) ** 0.6 if phase < 0.8 else 0.0
+        off = off + Vector((-0.6, -0.8, -3.2)) * drop
+    place_hand(side, h['pt'], h['rot'], off)
     for f, angs in h['curl'].items():
         curl(side, f, *angs)
     if 'pole' in h:
@@ -87,7 +98,15 @@ def principled(name, color, rough, metal=0.0, sss=0.0):
 
 
 glove = principled('glove', (0.025, 0.025, 0.028, 1), 0.62)
-sleeve = principled('sleeve', tuple(cfg_all['_sleeve']) + (1,), 0.85)
+sleeve = principled('sleeve', tuple(cfg_all['_sleeve']) + (1,), 0.9)
+for _m2 in (sleeve, glove):
+    _b = _m2.node_tree.nodes['Principled BSDF']
+    for _k in ('Specular IOR Level', 'Specular'):
+        if _k in _b.inputs:
+            _b.inputs[_k].default_value = 0.0 if _m2 is sleeve else 0.15
+    for _k in ('Sheen Weight', 'Coat Weight'):
+        if _k in _b.inputs:
+            _b.inputs[_k].default_value = 0.0
 if cfg_all.get('_skin'):
     skin = principled('skin', tuple(cfg_all['_skin']) + (1,), 0.5)
     b = skin.node_tree.nodes['Principled BSDF']
@@ -199,9 +218,9 @@ def area(name, loc, energy, color, size_):
     o.rotation_euler = (tgt - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
 
 
-area('key', (4, 0, 6), 500, (1.0, 0.95, 0.88), 4)
+area('key', (4, 0, 6), cfg_all.get('_key_e', 500), (1.0, 0.95, 0.88), 4)
 area('rim', (-3, 9, 3), 350, (0.8, 0.88, 1.0), 3)
-area('fill', (-4, -1, 0), 120, (0.9, 0.95, 1.0), 5)
+area('fill', tuple(cfg_all.get('_fill_loc', (-4, -1, 0))), cfg_all.get('_fill_e', 120), (0.9, 0.95, 1.0), 5)
 
 sc.render.engine = 'CYCLES'
 sc.cycles.device = 'CPU'

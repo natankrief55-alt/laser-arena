@@ -210,7 +210,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          const _MenuBackground(),
+          const MenuBackground(),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(28, 14, 28, 14),
@@ -336,14 +336,14 @@ class _Logo extends StatelessWidget {
 }
 
 /// Dark backdrop, warm glow and the slowly floating rifle render.
-class _MenuBackground extends StatefulWidget {
-  const _MenuBackground();
+class MenuBackground extends StatefulWidget {
+  const MenuBackground();
 
   @override
-  State<_MenuBackground> createState() => _MenuBackgroundState();
+  State<MenuBackground> createState() => _MenuBackgroundState();
 }
 
-class _MenuBackgroundState extends State<_MenuBackground> with SingleTickerProviderStateMixin {
+class _MenuBackgroundState extends State<MenuBackground> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat(reverse: true);
 
   @override

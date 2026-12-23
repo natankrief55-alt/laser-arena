@@ -1,8 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'game_screen.dart';
 import 'hud.dart';
 import 'loadout_screen.dart';
+import 'lobby_screen.dart';
 import 'main.dart';
 import 'match.dart';
 import 'weapons.dart';
@@ -56,124 +60,238 @@ class _RoomScreenState extends State<RoomScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ids = s.players.keys.toList();
+    final ids = s.players.keys.toList()
+      ..sort((a, b) => a == s.hostId ? -1 : (b == s.hostId ? 1 : 0));
     final me = s.me;
+    final canStart = ids.length >= 2;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _leave();
       },
       child: Scaffold(
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // code + rules
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('קוד החדר', style: rubik(16, color: AppColors.mute)),
-                      Text(s.code, textDirection: TextDirection.ltr, style: teko(84, color: AppColors.acc)),
-                      Text('שלחו את הקוד לחברים. כל אחד נכנס ל"הצטרפות עם קוד".', style: rubik(14, color: AppColors.mute, w: FontWeight.w400)),
-                      const SizedBox(height: 14),
-                      _card([
-                        Text('מצב משחק: ${s.mode.title}', style: rubik(17)),
-                        const SizedBox(height: 4),
-                        Text(s.mode.goal(s.target), style: rubik(14, color: AppColors.mute, w: FontWeight.w400)),
-                        const SizedBox(height: 4),
-                        Text(s.teams ? 'קבוצות: אדומים מול כחולים' : 'כל אחד לעצמו', style: rubik(14, color: AppColors.mute, w: FontWeight.w400)),
+        backgroundColor: Colors.black,
+        body: Stack(fit: StackFit.expand, children: [
+          const MenuBackground(),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+              child: Column(children: [
+                // header: back, room code, mode
+                Row(children: [
+                  _glassIcon(Icons.arrow_forward, _leave),
+                  const SizedBox(width: 14),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('חדר משחק', style: rubik(12, color: _gold)),
+                    Text('${s.mode.title} · ${s.teams ? 'קבוצות' : 'כל אחד לעצמו'} · יעד ${s.target}', style: rubik(14, color: Colors.white70, w: FontWeight.w400)),
+                  ]),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: s.code));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('הקוד הועתק')));
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 12, 2),
+                      decoration: _glass(border: _gold.withValues(alpha: 0.6)),
+                      child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+                        Text('CODE ', style: teko(18, color: Colors.white54)),
+                        Text(s.code, style: teko(38, color: _gold).copyWith(letterSpacing: 4, height: 1.1)),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.copy, size: 16, color: Colors.white54),
                       ]),
-                      const Spacer(),
-                      if (s.isHost)
-                        SizedBox(
-                          height: 54,
-                          child: FilledButton(
-                            style: FilledButton.styleFrom(backgroundColor: AppColors.hot, foregroundColor: Colors.white),
-                            onPressed: ids.length >= 2 ? s.start : null,
-                            child: Text(ids.length >= 2 ? 'התחלת משחק' : 'מחכים לעוד שחקן…', style: rubik(18, w: FontWeight.w900)),
-                          ),
-                        )
-                      else
-                        Text('מחכים שהמארח יתחיל…', textAlign: TextAlign.center, style: rubik(16, color: AppColors.mute)),
-                      const SizedBox(height: 8),
-                      TextButton(onPressed: _leave, child: const Text('יציאה מהחדר')),
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 16),
-                // players
+                ]),
+                const SizedBox(height: 12),
+                // player cards
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('שחקנים (${ids.length})', style: rubik(16, color: AppColors.mute)),
-                      const SizedBox(height: 8),
-                      if (s.teams && me != null)
-                        Row(children: [
-                          for (final t in const ['A', 'B'])
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    side: BorderSide(color: me.team == t ? (t == 'A' ? kHudRed : const Color(0xFF3D8BFF)) : AppColors.line, width: 2),
-                                  ),
-                                  onPressed: () => s.setTeam(t),
-                                  child: Text(t == 'A' ? 'אדומים' : 'כחולים'),
-                                ),
-                              ),
-                            ),
-                        ]),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: ListView(
-                          children: [
-                            for (final id in ids)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(12)),
-                                child: Row(children: [
-                                  Container(
-                                    width: 22,
-                                    height: 22,
-                                    decoration: BoxDecoration(color: shirtColors[s.players[id]!.color].color, shape: BoxShape.circle, border: Border.all(color: Colors.white24)),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      '${s.players[id]!.name}${id == s.myId ? ' (אני)' : ''}${id == s.hostId ? ' 👑' : ''}',
-                                      style: rubik(16, color: s.players[id]!.online ? AppColors.ink : AppColors.mute),
-                                    ),
-                                  ),
-                                  if (s.teams)
-                                    Text(s.players[id]!.team == 'A' ? 'אדומים' : 'כחולים',
-                                        style: rubik(13, color: s.players[id]!.team == 'A' ? kHudRed : const Color(0xFF3D8BFF))),
-                                ]),
-                              ),
-                          ],
-                        ),
-                      ),
-                      Text('כל שחקן צריך חולצה בצבע שבחר, כדי שהמשחק יזהה במי פגעו.', style: rubik(13, color: AppColors.mute, w: FontWeight.w400)),
-                    ],
-                  ),
+                  child: s.teams
+                      ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Expanded(child: _teamColumn('A', ids, me)),
+                          const SizedBox(width: 12),
+                          Center(child: Text('VS', style: teko(40, color: Colors.white38))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _teamColumn('B', ids, me)),
+                        ])
+                      : _grid(ids),
                 ),
-              ],
+                const SizedBox(height: 10),
+                // footer
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      'כל שחקן לובש חולצה בצבע שבחר, ומפעיל מיקום (GPS), כדי שהמשחק יזהה במי פגעו.',
+                      style: rubik(12, color: Colors.white54, w: FontWeight.w400),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  if (s.isHost)
+                    GestureDetector(
+                      onTap: canStart ? s.start : null,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: 230,
+                        height: 54,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          gradient: canStart
+                              ? const LinearGradient(colors: [Color(0xFFFFC53D), Color(0xFFF2A900), Color(0xFFD48A00)], begin: Alignment.topCenter, end: Alignment.bottomCenter)
+                              : null,
+                          color: canStart ? null : const Color(0x33FFFFFF),
+                          borderRadius: BorderRadius.circular(4),
+                          boxShadow: canStart ? [BoxShadow(color: _gold.withValues(alpha: 0.45), blurRadius: 18)] : null,
+                        ),
+                        child: Text(canStart ? 'התחל משחק' : 'מחכים לשחקנים…',
+                            style: rubik(19, w: FontWeight.w900, color: canStart ? Colors.black : Colors.white54)),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 230,
+                      height: 54,
+                      alignment: Alignment.center,
+                      decoration: _glass(),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: _gold)),
+                        const SizedBox(width: 10),
+                        Text('מחכים למארח…', style: rubik(16, color: Colors.white70)),
+                      ]),
+                    ),
+                ]),
+              ]),
             ),
           ),
-        ),
+        ]),
       ),
     );
   }
 
-  Widget _card(List<Widget> children) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+  static const _gold = Color(0xFFF2A900);
+  static const _blue = Color(0xFF3D8BFF);
+
+  BoxDecoration _glass({Color? border}) => BoxDecoration(
+        color: const Color(0x66000000),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: border ?? const Color(0x33FFFFFF)),
       );
+
+  Widget _glassIcon(IconData i, VoidCallback onTap) => GestureDetector(
+        onTap: onTap,
+        child: Container(width: 40, height: 40, decoration: _glass(), child: Icon(i, color: Colors.white70, size: 20)),
+      );
+
+  Widget _grid(List<String> ids) {
+    const slots = 8;
+    return LayoutBuilder(builder: (context, box) {
+      final cols = box.maxWidth > 700 ? 4 : 3;
+      final w = (box.maxWidth - (cols - 1) * 10) / cols;
+      return SingleChildScrollView(
+        child: Wrap(spacing: 10, runSpacing: 10, children: [
+          for (var i = 0; i < math.max(slots, ids.length); i++)
+            SizedBox(width: w, height: 74, child: i < ids.length ? _playerCard(ids[i]) : _emptySlot()),
+        ]),
+      );
+    });
+  }
+
+  Widget _teamColumn(String team, List<String> ids, PlayerState? me) {
+    final col = team == 'A' ? kHudRed : _blue;
+    final members = ids.where((id) => s.players[id]!.team == team).toList();
+    final mine = me?.team == team;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [col.withValues(alpha: 0.18), const Color(0x22000000)], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: col.withValues(alpha: mine ? 0.9 : 0.35), width: mine ? 1.5 : 1),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(width: 4, height: 18, color: col),
+          const SizedBox(width: 8),
+          Text(team == 'A' ? 'אדומים' : 'כחולים', style: rubik(17, w: FontWeight.w900, color: col)),
+          const SizedBox(width: 6),
+          Text('${members.length}', style: teko(20, color: Colors.white54)),
+          const Spacer(),
+          if (!mine && me != null)
+            GestureDetector(
+              onTap: () => s.setTeam(team),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(border: Border.all(color: col), borderRadius: BorderRadius.circular(4)),
+                child: Text('הצטרף', style: rubik(13, color: col)),
+              ),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        Expanded(
+          child: ListView(children: [
+            for (final id in members) Padding(padding: const EdgeInsets.only(bottom: 8), child: SizedBox(height: 64, child: _playerCard(id))),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _emptySlot() => Container(
+        decoration: BoxDecoration(
+          color: const Color(0x22000000),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: const Color(0x1AFFFFFF)),
+        ),
+        alignment: Alignment.center,
+        child: Text('מקום פנוי', style: rubik(13, color: Colors.white24, w: FontWeight.w400)),
+      );
+
+  Widget _playerCard(String id) {
+    final p = s.players[id]!;
+    final isMe = id == s.myId, isHost = id == s.hostId;
+    final shirt = shirtColors[p.color].color;
+    final initials = p.name.trim().isEmpty ? '?' : p.name.trim().characters.first.toUpperCase();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [isMe ? const Color(0x55F2A900) : const Color(0x55222A35), const Color(0x99101318)],
+          begin: Alignment.centerRight,
+          end: Alignment.centerLeft,
+        ),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: isMe ? _gold.withValues(alpha: 0.7) : const Color(0x33FFFFFF)),
+      ),
+      child: Row(children: [
+        // avatar ring in the player's shirt colour
+        Container(
+          width: 46,
+          height: 46,
+          padding: const EdgeInsets.all(2.5),
+          decoration: BoxDecoration(shape: BoxShape.circle, gradient: SweepGradient(colors: [shirt, shirt.withValues(alpha: 0.4), shirt])),
+          child: Container(
+            decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF141A22)),
+            alignment: Alignment.center,
+            child: Text(initials, style: rubik(20, w: FontWeight.w900, color: shirt)),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis, style: rubik(16, w: FontWeight.w700, color: p.online ? Colors.white : Colors.white38))),
+              if (isHost) ...[const SizedBox(width: 6), const Icon(Icons.workspace_premium, size: 16, color: _gold)],
+            ]),
+            const SizedBox(height: 2),
+            Row(children: [
+              Container(width: 7, height: 7, decoration: BoxDecoration(shape: BoxShape.circle, color: p.online ? kHudGreen : Colors.white24)),
+              const SizedBox(width: 5),
+              Text(p.online ? (isHost ? 'מארח · מוכן' : 'מוכן') : 'מנותק', style: rubik(12, color: Colors.white54, w: FontWeight.w400)),
+              if (isMe) Text('  · אני', style: rubik(12, color: _gold, w: FontWeight.w400)),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
 }
 
 /// Bottom sheet to choose the rules of a new room.
