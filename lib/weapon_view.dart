@@ -243,7 +243,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
           rect: r,
           child: Opacity(
             opacity: opacity.clamp(0.0, 1.0),
-            child: Image.asset(l.asset, fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
+            child: Image.asset(l.asset, fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true),
           ),
         );
       }
@@ -259,7 +259,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
             angle: f * 0.7,
             child: Opacity(
               opacity: (1 - _ease((f - 0.6) / 0.4)).clamp(0.0, 1.0),
-              child: Image.asset(vm.mag!.asset, fit: BoxFit.fill, gaplessPlayback: true),
+              child: Image.asset(vm.mag!.asset, fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true),
             ),
           ),
         ));
@@ -277,7 +277,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
           child: Transform.rotate(
             angle: (1 - rp.hand) * -0.5,
             alignment: Alignment.topCenter,
-            child: Image.asset(l.asset, fit: BoxFit.fill, gaplessPlayback: true),
+            child: Image.asset(l.asset, fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true),
           ),
         ));
       }

@@ -267,11 +267,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _droneShot(Drone d) {
     if (!mounted) return;
     final size = MediaQuery.of(context).size;
-    final r = _drill.rectOf(d, size, _motion.heading, _motion.pitch);
-    final from = r?.center ?? Offset(d.bearing < 180 ? size.width + 40 : -40, size.height * 0.3);
-    _beams.add(Beam(from, Offset(size.width * (0.45 + _rng.nextDouble() * 0.1), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.3));
+    final from = _drill.muzzleOf(d, size, _motion.heading, _motion.pitch) ?? Offset(size.width / 2, size.height * 0.3);
+    _beams.add(Beam(from, Offset(size.width * (0.42 + _rng.nextDouble() * 0.16), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.4));
     Sfx.instance.play('pistol', volume: .35);
-    final dmg = 6.0 + _drill.wave * 1.5;
+    final dmg = d.damage;
     _drill.hp = math.max(0, _drill.hp - dmg);
     _hurtAmt = 0.45;
     _hurtT = 0;
@@ -291,7 +290,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _lastTick = now;
     _clockT += dt;
     if (_s == null && !_paused && !_showResults && _drill.hp > 0 && _cam != null) {
-      _drill.tick(dt, _motion.heading, _droneShot);
+      _drill.tick(dt, _motion.heading, _motion.pitch, _droneShot);
     }
     _spread = math.max(0, _spread - dt * 60);
     _shakeAmt = math.max(0, _shakeAmt - dt * 40);
@@ -1048,7 +1047,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 _stat(Icons.percent, '$acc%', 'דיוק'),
                 _stat(Icons.whatshot, '$_heads', 'פגיעות ראש'),
                 _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', 'זמן'),
-                _stat(Icons.flight, '${_drill.killed}', 'רחפנים הופלו · גל ${_drill.wave}'),
+                _stat(Icons.flight, '${_drill.killed}', 'רחפנים הופלו · שלב ${_drill.wave}'),
                 _stat(Icons.toll, '+$_soloCoins', 'מטבעות'),
               ]),
             ),
@@ -1126,7 +1125,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               child: IgnorePointer(
                 child: Opacity(
                   opacity: (_drill.waveBanner / 0.4).clamp(0.0, 1.0),
-                  child: Text('WAVE ${_drill.wave}', style: teko(54).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 8)])),
+                  child: Text('LEVEL ${_drill.wave}', style: teko(54).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 8)])),
                 ),
               ),
             ),
@@ -1188,7 +1187,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                     border: const Border(left: BorderSide(color: kHudGreen, width: 3)),
                   ),
                   child: _s == null
-                      ? Text('WAVE ${_drill.wave}   ·   ${_drill.killed} DOWN', textDirection: TextDirection.ltr, style: teko(16).copyWith(fontStyle: FontStyle.italic))
+                      ? Text('LEVEL ${_drill.wave}   ·   ${_drill.killed} DOWN', textDirection: TextDirection.ltr, style: teko(16).copyWith(fontStyle: FontStyle.italic))
                       : _ScoreBoard(session: _s!),
                 ),
                 for (final f in _feed.take(2))

@@ -289,9 +289,30 @@ for m in gun.data.materials:
     nt.links.new(noise.outputs['Fac'], mr.inputs['Value'])
     nt.links.new(mr.outputs['Result'], b.inputs['Roughness'])
     bev = nt.nodes.new('ShaderNodeBevel')
-    bev.samples = 6
-    bev.inputs['Radius'].default_value = 0.02
-    nt.links.new(bev.outputs['Normal'], b.inputs['Normal'])
+    bev.samples = 8
+    bev.inputs['Radius'].default_value = G.get('bevel', 0.035)
+    # fine machining/stipple texture on top of the rounded edges
+    tx = nt.nodes.new('ShaderNodeTexNoise')
+    tx.inputs['Scale'].default_value = 900
+    bmp = nt.nodes.new('ShaderNodeBump')
+    bmp.inputs['Strength'].default_value = 0.04
+    nt.links.new(tx.outputs['Fac'], bmp.inputs['Height'])
+    nt.links.new(bev.outputs['Normal'], bmp.inputs['Normal'])
+    nt.links.new(bmp.outputs['Normal'], b.inputs['Normal'])
+    # worn, lighter edges: blend toward bare steel where the bevel normal turns
+    lw = nt.nodes.new('ShaderNodeLayerWeight')
+    lw.inputs['Blend'].default_value = 0.12
+    nt.links.new(bev.outputs['Normal'], lw.inputs['Normal'])
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    mix.inputs['A'].default_value = base
+    mix.inputs['B'].default_value = (0.32, 0.33, 0.35, 1)
+    fac = nt.nodes.new('ShaderNodeMath')
+    fac.operation = 'MULTIPLY'
+    fac.inputs[1].default_value = G.get('edge_wear', 0.35)
+    nt.links.new(lw.outputs['Fresnel'], fac.inputs[0])
+    nt.links.new(fac.outputs[0], mix.inputs['Factor'])
+    nt.links.new(mix.outputs['Result'], b.inputs['Base Color'])
 for poly in gun.data.polygons:
     poly.use_smooth = False
 
