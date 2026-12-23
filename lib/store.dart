@@ -1,7 +1,8 @@
-/// Extras that are planned as paid add-ons. Everything is unlocked while the
-/// game is in beta; flip these off and gate them behind purchases later.
+import 'wallet.dart';
+
+/// Extras that are bought in the store.
 class Store {
-  static const bool beta = true;
-  static bool get grenadesUnlocked => beta;
+  static bool get grenadesUnlocked => Wallet.owns('grenades');
   static const int grenadesPerLife = 3;
+  static const int grenadesPrice = 450;
 }

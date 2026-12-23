@@ -17,6 +17,10 @@ import 'sfx.dart';
 import 'weapon_view.dart';
 import 'fx.dart';
 import 'store.dart';
+import 'shot_fx.dart';
+import 'settings.dart';
+import 'wallet.dart';
+import 'ui.dart';
 import 'weapons.dart';
 
 /// One detected person in camera-image coordinates, built from the pose
@@ -103,7 +107,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _rng = math.Random();
 
   // weapon state
-  late int _wep = widget.startWeapon.clamp(0, weapons.length - 1);
+  late final int _wep = (widget.session?.weaponIndex ?? widget.startWeapon).clamp(0, weapons.length - 1);
   late final Map<String, int> _ammo = {for (final w in weapons) w.id: w.mag};
   late final Map<String, int> _reserve = {for (final w in weapons) w.id: w.reserve};
   bool _reloading = false;
@@ -128,6 +132,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   int _grenades = Store.grenadesPerLife;
   Grenade? _grenade;
   bool _wasAlive = true;
+
+  // laser shots + impacts
+  final List<Beam> _beams = [];
+  final List<Impact> _impacts = [];
+  bool _paused = false;
+  bool _showResults = false;
+  bool _recorded = false;
 
   // floating damage numbers
   final List<DamageNumber> _dmgNums = [];
@@ -183,6 +194,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (e.from != s.myId) _pings[e.from] = DateTime.now();
     if (e.to == s.myId) {
       _hurtT = 0;
+      Buzz.hurt();
       _hurtAmt = (0.12 + e.dmg / 160).clamp(0.12, 0.45);
       final shooter = s.players[e.from], mine = _geo?.last;
       if (shooter != null && shooter.hasLoc && mine != null) {
@@ -244,6 +256,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (_hitDirT < 1) _hitDirT = math.min(1, _hitDirT + dt / 1.6);
     _feed.removeWhere((f) => DateTime.now().difference(f.at).inSeconds > 5);
     _dmgNums.removeWhere((d) => d.t >= 1);
+    _beams.removeWhere((b) => b.t >= 1);
+    _impacts.removeWhere((b) => b.t >= 1);
     // ammo resupply: hold the camera on the floor for 2 s
     if (_outOfAmmo && _motion.pitch < -50) {
       _scan += dt / 2;
@@ -263,6 +277,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (g.phase.index >= GrenadePhase.boom.index && !g.exploded) _explode(g);
       if (g.phase == GrenadePhase.done) _grenade = null;
     }
+    if (_s != null && _s!.state == 'ended' && !_recorded) {
+      _recorded = true;
+      final me = _s!.me;
+      if (me != null) {
+        final won = _s!.winner == _s!.myId || (_s!.teams && _s!.winner == me.team);
+        Standings.record(name: me.name, kills: me.kills, hits: me.hits, won: won);
+        Wallet.addCoins(me.kills * 10 + me.hits * 2 + (won ? 60 : 15));
+      }
+    }
+    if (_s != null && _s!.state == 'playing') _recorded = false;
     final alive = _s?.me?.alive ?? true;
     if (alive && !_wasAlive) _grenades = Store.grenadesPerLife;
     _wasAlive = alive;
@@ -622,11 +646,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _ammo[w.id] = _ammo[w.id]! - 1;
     _shots++;
     Sfx.instance.play(w.id);
-    if (w.damage >= 50) {
-      HapticFeedback.heavyImpact();
-    } else {
-      HapticFeedback.mediumImpact();
-    }
+    Buzz.shot(heavy: w.damage >= 50 || w.pellets > 1);
     _wc.fire();
     if (w.boltAction) {
       Future.delayed(const Duration(milliseconds: 450), () => Sfx.instance.play('bolt'));
@@ -642,11 +662,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _spread = math.min(28, _spread + (_ads ? 3 : 7) * (w.damage >= 50 ? 2 : 1));
     _shakeAmt = math.min(12, _shakeAmt + w.recoilKick * 80);
 
-    // trace the shot (or each shotgun pellet)
+    // trace the shot (or each shotgun pellet) and draw a laser for each
     final Map<Target, List<HitZone>> hitsOn = {};
+    final center = MediaQuery.of(context).size.center(Offset.zero);
     for (var i = 0; i < w.pellets; i++) {
-      final a = _aimed(rnd(w.pellets > 1 ? (_ads ? w.adsSpread : w.hipSpread) : radius));
+      final off = rnd(w.pellets > 1 ? (_ads ? w.adsSpread : w.hipSpread) : radius);
+      final a = _aimed(off);
       if (a != null) hitsOn.putIfAbsent(a.t, () => []).add(a.zone);
+      if (i < 4) {
+        _beams.add(Beam(_wc.muzzle, center + off, color: Settings.laserColor, width: w.pellets > 1 ? 0.6 : (w.damage >= 50 ? 1.6 : 1.0)));
+        _impacts.add(Impact(center + off, hit: a != null, color: Settings.laserColor));
+      }
     }
     if (hitsOn.isNotEmpty) {
       // the target that took the most pellets
@@ -692,7 +718,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _setAds(false);
     _reloading = true;
     final ms = w.reloadMs;
-    _wc.startReload(ms);
+    if (w.id != 'shotgun') _wc.startReload(ms);
     final id = w.id;
     void at(double f, String snd, {double vol = 1, bool buzz = false}) {
       Future.delayed(Duration(milliseconds: (ms * f).round()), () {
@@ -704,23 +730,24 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
     Sfx.instance.play('reload', volume: .25); // cloth / handling
     if (w.id == 'shotgun') {
-      final shells = math.min(4, math.min(w.mag - _ammo[w.id]!, _reserve[w.id]!));
+      final shells = math.max(1, math.min(4, math.min(w.mag - _ammo[w.id]!, _reserve[w.id]!)));
+      _wc.startReload(ms, cycles: shells);
       for (var i = 0; i < shells; i++) {
-        at(0.24 + i * 0.12, 'mag_in', vol: .75, buzz: true);
+        at(0.14 + (i + 0.52) * 0.7 / shells, 'mag_in', vol: .8, buzz: true);
       }
-      at(0.84, 'rack', buzz: true);
+      at(0.87, 'rack', buzz: true);
     } else if (w.boltAction) {
-      at(0.1, 'bolt', vol: .7);
-      at(0.26, 'mag_out');
-      at(0.58, 'mag_in', buzz: true);
-      at(0.83, 'bolt', buzz: true);
+      at(0.08, 'bolt', vol: .7);
+      at(0.2, 'mag_out');
+      at(0.6, 'mag_in', buzz: true);
+      at(0.81, 'bolt', buzz: true);
     } else {
-      at(0.24, 'mag_out');
-      at(0.58, 'mag_in', buzz: true);
+      at(0.2, 'mag_out');
+      at(0.6, 'mag_in', buzz: true);
       if (w.id == 'pistol') {
-        at(0.82, 'mag_out', vol: .6); // slide release
+        at(0.81, 'mag_out', vol: .6); // slide release
       } else {
-        at(0.82, 'rack', buzz: true);
+        at(0.81, 'rack', buzz: true);
       }
     }
     Future.delayed(Duration(milliseconds: ms), () {
@@ -732,15 +759,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _reloading = false;
       _wc.setReloading(false);
     });
-  }
-
-  void _setWeapon(int i) {
-    if (_reloading || i == _wep) return;
-    _stopFire();
-    _setAds(false);
-    HapticFeedback.selectionClick();
-    Sfx.instance.play('reload', volume: .4);
-    setState(() => _wep = i);
   }
 
   Future<void> _setAds(bool on) async {
@@ -897,7 +915,91 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   // ---------------- UI ----------------
 
-  void _nextWeapon() => _setWeapon((_wep + 1) % weapons.length);
+  void _exitGame() {
+    if (_s == null && _shots > 0 && !_showResults) {
+      setState(() => _showResults = true);
+      Wallet.addCoins((_hits * 2 + _heads * 3).clamp(0, 200));
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  Widget _pauseMenu() {
+    return Container(
+      color: const Color(0x99000000),
+      alignment: Alignment.center,
+      child: Container(
+        width: 420,
+        padding: const EdgeInsets.fromLTRB(28, 26, 28, 24),
+        decoration: BoxDecoration(
+          color: const Color(0xFF16263A),
+          border: const Border(top: BorderSide(color: kHudGreen, width: 3)),
+          boxShadow: const [BoxShadow(color: Color(0x88000000), blurRadius: 30)],
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_s == null ? 'END THE DRILL?' : 'LEAVE THE MATCH?', style: teko(34).copyWith(fontStyle: FontStyle.italic)),
+          const SizedBox(height: 4),
+          Text(_s == null ? 'תראו איך הלך לכם' : 'אפשר לחזור עם אותו קוד', style: rubik(13, color: kHudDim, w: FontWeight.w400)),
+          const SizedBox(height: 22),
+          Row(children: [
+            Expanded(child: SlantButton(label: 'STAY', color: const Color(0xFF1E9B4B), onTap: () => setState(() => _paused = false))),
+            const SizedBox(width: 12),
+            Expanded(child: SlantButton(label: 'LEAVE', color: const Color(0xFF223449), textColor: const Color(0xFFFF8A80), onTap: _exitGame)),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _resultsScreen() {
+    final acc = _shots == 0 ? 0 : (_hits * 100 / _shots).round();
+    final secs = DateTime.now().difference(_openedAt).inSeconds;
+    return Container(
+      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0E2A5C), Color(0xFF173B7A)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+      padding: const EdgeInsets.fromLTRB(40, 30, 40, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('DRILL DONE', style: teko(46).copyWith(fontStyle: FontStyle.italic)),
+        const SizedBox(height: 10),
+        Expanded(
+          child: Row(children: [
+            Expanded(
+              flex: 3,
+              child: Container(
+                decoration: BoxDecoration(color: const Color(0x33000000), border: Border.all(color: const Color(0x33FFFFFF))),
+                child: Image.asset(weapon.thumb, fit: BoxFit.contain),
+              ),
+            ),
+            const SizedBox(width: 28),
+            Expanded(
+              flex: 2,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                _stat(Icons.gps_fixed, '$_hits', 'פגיעות'),
+                _stat(Icons.percent, '$acc%', 'דיוק'),
+                _stat(Icons.whatshot, '$_heads', 'פגיעות ראש'),
+                _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', 'זמן'),
+                _stat(Icons.toll, '+${(_hits * 2 + _heads * 3).clamp(0, 200)}', 'מטבעות'),
+              ]),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          SizedBox(width: 200, child: SlantButton(label: 'CONTINUE', color: const Color(0xFF1E9B4B), onTap: () => Navigator.of(context).pop())),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _stat(IconData i, String v, String l) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(textDirection: TextDirection.ltr, children: [
+          Icon(i, color: kHudDim, size: 18),
+          const SizedBox(width: 10),
+          Text(v, style: teko(30).copyWith(fontStyle: FontStyle.italic, height: 1)),
+          const SizedBox(width: 10),
+          Text(l, style: rubik(12, color: kHudDim, w: FontWeight.w400)),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -946,16 +1048,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
           if (!sniperScope) IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
           if (sniperScope) const IgnorePointer(child: _SniperScope()),
+          IgnorePointer(child: CustomPaint(size: size, painter: ShotPainter(_beams, _impacts))),
 
-          // level line: only shows up when the phone is noticeably tilted
-          IgnorePointer(
-            child: ListenableBuilder(
-              listenable: _motion,
-              builder: (_, __) => (_motion.roll * 180 / math.pi).abs() > 4
-                  ? CustomPaint(size: size, painter: LevelPainter(_motion.roll))
-                  : const SizedBox.shrink(),
-            ),
-          ),
           if (!sniperScope)
             Center(
               child: IgnorePointer(
@@ -973,222 +1067,140 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (_banner.isNotEmpty)
             Align(alignment: const Alignment(0, 0.2), child: IgnorePointer(child: Text(_banner, style: teko(28, color: _bannerColor)))),
 
-          // ---------- HUD (PUBG-style layout) ----------
-          // top centre: compass
-          Positioned(
-            top: 6 + pad.top,
-            left: size.width * 0.34,
-            right: size.width * 0.34,
-            height: 32,
-            child: IgnorePointer(
-              child: ListenableBuilder(
-                listenable: _motion,
-                builder: (_, __) => _motion.hasCompass ? CustomPaint(painter: CompassPainter(_motion.heading)) : const SizedBox.shrink(),
-              ),
-            ),
-          ),
-          // top left: menu
-          Positioned(
-            top: 8 + pad.top,
-            left: 12 + pad.left,
-            child: GestureDetector(
-              onTap: () => Navigator.of(context).pop(),
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(6)),
-                child: const Icon(Icons.pause, color: kHudWhite, size: 22),
-              ),
-            ),
-          ),
+          // ---------- HUD: as little as possible ----------
+          // top left: pause + clock
           Positioned(
             top: 10 + pad.top,
-            left: 58 + pad.left,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(6)),
-                child: Text(_clock, style: teko(22)),
+            left: 14 + pad.left,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              GestureDetector(
+                onTap: () => setState(() {
+                  _paused = true;
+                  _stopFire();
+                }),
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xCCFFFFFF), width: 1.6)),
+                  child: const Icon(Icons.pause, color: kHudWhite, size: 18),
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              IgnorePointer(child: Text(_clock, style: teko(20).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0x99000000), blurRadius: 4)]))),
+            ]),
           ),
-          // top right: minimap + score
+          // top centre: score pill / mode
           Positioned(
-            top: 8 + pad.top,
-            right: 12 + pad.right,
+            top: 10 + pad.top,
+            left: 0,
+            right: 0,
             child: IgnorePointer(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (_s != null)
-                    CustomPaint(
-                      size: const Size(104, 104),
-                      painter: _RadarPainter(session: _s!, me: _geo?.last, heading: _motion.heading, pings: _pings, gpsStatus: _geo?.status ?? ''),
-                    ),
-                  const SizedBox(height: 4),
-                  _s == null
-                      ? Text.rich(
-                          TextSpan(children: [
-                            TextSpan(text: 'HITS ', style: teko(16, color: kHudDim, w: FontWeight.w500)),
-                            TextSpan(text: '$_hits/$_shots  ', style: teko(20)),
-                            TextSpan(text: 'HS ', style: teko(16, color: kHudDim, w: FontWeight.w500)),
-                            TextSpan(text: '$_heads', style: teko(20, color: kHudRed)),
-                          ]),
-                          textDirection: TextDirection.ltr,
-                        )
+              child: Column(children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 12, 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC1C2733),
+                    borderRadius: BorderRadius.circular(3),
+                    border: const Border(left: BorderSide(color: kHudGreen, width: 3)),
+                  ),
+                  child: _s == null
+                      ? Text('PRACTICE  ·  $_hits/$_shots  ·  HS $_heads', textDirection: TextDirection.ltr, style: teko(16).copyWith(fontStyle: FontStyle.italic))
                       : _ScoreBoard(session: _s!),
-                  for (final f in _feed) Text(f.text, style: rubik(12)),
-                ],
-              ),
+                ),
+                for (final f in _feed.take(2))
+                  Padding(padding: const EdgeInsets.only(top: 3), child: Text(f.text, style: rubik(11, color: kHudWhite).copyWith(shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 3)]))),
+              ]),
             ),
           ),
           // left edge: health
           Positioned(
-            left: 12 + pad.left,
-            top: size.height * 0.28,
+            left: 16 + pad.left,
+            top: size.height * 0.14,
             child: IgnorePointer(
               child: VBar(
                 value: _healthFrac,
                 label: _healthLabel,
-                sub: _s != null && _s!.mode == GameMode.hits ? 'HITS LEFT' : 'HP',
-                color: _healthFrac < 0.3 ? kHudRed : kHudGreen,
-                icon: Icons.favorite,
-                height: 110,
+                color: _healthFrac < 0.3 ? kHudRed : kHudWhite,
+                height: size.height * 0.32,
               ),
             ),
           ),
-          // right edge: ammo
+          // right edge: ammo cells
           Positioned(
-            right: 12 + pad.right,
-            top: size.height * 0.28,
+            right: 16 + pad.right,
+            top: size.height * 0.14,
             child: IgnorePointer(
               child: VBar(
                 value: _ammo[weapon.id]! / weapon.mag,
-                label: '${_ammo[weapon.id]}/${weapon.mag}',
-                sub: '${_reserve[weapon.id]}',
-                color: _ammo[weapon.id]! <= weapon.mag ~/ 4 ? kHudRed : kHudGold,
-                icon: Icons.more_vert,
+                label: '${_ammo[weapon.id]}',
+                sub: '/${weapon.mag}',
+                color: _ammo[weapon.id]! <= weapon.mag ~/ 4 ? kHudRed : kHudWhite,
                 alignRight: true,
-                height: 110,
+                segments: math.min(weapon.mag, 20),
+                height: size.height * 0.32,
               ),
             ),
           ),
-          // bottom centre: weapon slot (tap = next weapon) + reload
+          // bottom right: FIRE (+ reload above it when the magazine isn't full)
           Positioned(
-            bottom: 8,
-            left: 0,
-            right: 0,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              textDirection: TextDirection.ltr,
-              children: [
-                GestureDetector(
-                  onTap: _nextWeapon,
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [Color(0x00000000), Color(0x77000000), Color(0x00000000)]),
-                      border: const Border(bottom: BorderSide(color: Color(0x88F2A900), width: 1.5)),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
-                      SizedBox(width: 58, child: Image.asset(weapon.thumb, fit: BoxFit.contain)),
-                      const SizedBox(width: 8),
-                      Text(weapon.code, style: teko(20, color: kHudWhite)),
-                      const SizedBox(width: 6),
-                      for (var i = 0; i < weapons.length; i++)
-                        Container(
-                          width: 5,
-                          height: 5,
-                          margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                          decoration: BoxDecoration(shape: BoxShape.circle, color: i == _wep ? kHudGold : const Color(0x55FFFFFF)),
-                        ),
-                    ]),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  onTap: _reload,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0x55000000), border: Border.all(color: const Color(0x55FFFFFF))),
-                    child: const Icon(Icons.autorenew, color: kHudWhite, size: 20),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // right: fire, aim, grenade
-          Positioned(
-            right: 40 + pad.right,
+            right: 34 + pad.right,
             bottom: size.height * 0.1,
-            child: HudButton(size: 86, ring: const Color(0x66FFFFFF), onDown: _startFire, onUp: _stopFire, child: Text('FIRE', style: teko(22))),
+            child: HudButton(size: 78, ring: const Color(0xDDFFFFFF), onDown: _startFire, onUp: _stopFire, child: Text('FIRE', style: teko(17).copyWith(fontStyle: FontStyle.italic))),
           ),
-          Positioned(
-            right: 140 + pad.right,
-            bottom: size.height * 0.1 + 64,
-            child: HudButton(size: 54, active: _ads, onTap: () => _setAds(!_ads), child: Text('AIM', style: teko(17))),
-          ),
-          if (Store.grenadesUnlocked)
+          if (!_reloading && _ammo[weapon.id]! < weapon.mag && _reserve[weapon.id]! > 0)
             Positioned(
-              right: 152 + pad.right,
-              bottom: size.height * 0.1 - 4,
+              right: 50 + pad.right,
+              bottom: size.height * 0.1 + 96,
+              child: HudButton(size: 46, ring: const Color(0xDDFFFFFF), onTap: _reload, child: const Icon(Icons.refresh, color: kHudWhite, size: 22)),
+            ),
+          // bottom left: AIM
+          Positioned(
+            left: 34 + pad.left,
+            bottom: size.height * 0.1,
+            child: HudButton(size: 66, ring: const Color(0xDDFFFFFF), active: _ads, onTap: () => _setAds(!_ads), child: Text('AIM', style: teko(16).copyWith(fontStyle: FontStyle.italic))),
+          ),
+          if (Store.grenadesUnlocked && (_s?.grenades ?? false))
+            Positioned(
+              left: 40 + pad.left,
+              bottom: size.height * 0.1 + 84,
               child: Stack(clipBehavior: Clip.none, children: [
                 Opacity(
                   opacity: _grenades > 0 && _grenade == null ? 1 : 0.4,
-                  child: HudButton(size: 54, onTap: _throwGrenade, child: CustomPaint(size: const Size(26, 30), painter: _GrenadeIcon())),
+                  child: HudButton(size: 50, ring: const Color(0xDDFFFFFF), onTap: _throwGrenade, child: CustomPaint(size: const Size(22, 26), painter: _GrenadeIcon())),
                 ),
                 Positioned(
-                  right: -2,
-                  top: -2,
+                  right: -4,
+                  top: -4,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 5),
                     decoration: BoxDecoration(color: kHudGold, borderRadius: BorderRadius.circular(8)),
-                    child: Text('$_grenades', style: teko(14, color: Colors.black)),
+                    child: Text('$_grenades', style: teko(13, color: Colors.black)),
                   ),
                 ),
               ]),
             ),
-          // left: second fire button
-          Positioned(
-            left: 40 + pad.left,
-            bottom: size.height * 0.12,
-            child: HudButton(size: 70, ring: const Color(0x44FFFFFF), onDown: _startFire, onUp: _stopFire, child: Text('FIRE', style: teko(18))),
-          ),
           // centre prompts
-          if (_reloading)
+          if (_outOfAmmo)
             Align(
-              alignment: const Alignment(0, 0.38),
-              child: IgnorePointer(
-                child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
-                  CustomPaint(size: const Size(26, 26), painter: RingProgress(_wc.reloadProgress, kHudGold)),
-                  const SizedBox(width: 8),
-                  Text('RELOADING', style: teko(22, color: kHudGold)),
-                ]),
-              ),
-            )
-          else if (_outOfAmmo)
-            Align(
-              alignment: const Alignment(0, 0.38),
+              alignment: const Alignment(0, -0.35),
               child: IgnorePointer(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
-                    CustomPaint(size: const Size(26, 26), painter: RingProgress(_scan, kHudGreen)),
+                    CustomPaint(size: const Size(22, 22), painter: RingProgress(_scan, kHudGreen)),
                     const SizedBox(width: 8),
-                    Text('SCAN THE FLOOR FOR AMMO', style: teko(22, color: kHudRed)),
+                    Text('SCAN THE FLOOR FOR AMMO', style: teko(20, color: kHudWhite).copyWith(fontStyle: FontStyle.italic)),
                   ]),
-                  Text('כוונו את הטלפון לרצפה לאיסוף תחמושת', style: rubik(13, color: kHudWhite)),
+                  Text('כוונו את הטלפון לרצפה', style: rubik(12, color: kHudWhite)),
                 ]),
               ),
             )
-          else if (_ammo[weapon.id]! <= weapon.mag ~/ 4)
+          else if (!_reloading && _ammo[weapon.id]! <= weapon.mag ~/ 4)
             Align(
-              alignment: const Alignment(0, 0.38),
+              alignment: const Alignment(-0.12, 0.12),
               child: IgnorePointer(
                 child: Opacity(
                   opacity: 0.55 + 0.45 * math.sin(DateTime.now().millisecondsSinceEpoch / 140).abs(),
-                  child: Text('LOW AMMO', style: teko(24, color: kHudRed)),
+                  child: Text('LOW CHARGE', style: teko(16, color: kHudRed).copyWith(fontStyle: FontStyle.italic)),
                 ),
               ),
             ),
@@ -1238,6 +1250,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               ]),
             ),
           if (_s != null && _s!.state == 'ended') _EndOverlay(session: _s!),
+          if (_paused && !_showResults) _pauseMenu(),
+          if (_showResults) _resultsScreen(),
           if (_error != null || cam == null)
             Container(
               color: Colors.black87,
@@ -1328,27 +1342,25 @@ class _ScoreBoard extends StatelessWidget {
       int sum(String t) => s.players.values.where((p) => p.team == t).fold(0, (a, p) => a + p.score(s.mode));
       return Text.rich(
         TextSpan(children: [
-          TextSpan(text: '${sum('A')}', style: teko(30, color: kHudRed)),
-          TextSpan(text: '  :  ', style: teko(24, color: kHudDim)),
-          TextSpan(text: '${sum('B')}', style: teko(30, color: const Color(0xFF3D8BFF))),
-          TextSpan(text: '   / ${s.target}', style: teko(18, color: kHudDim, w: FontWeight.w500)),
+          TextSpan(text: '${sum('A')}', style: teko(20, color: kHudRed)),
+          TextSpan(text: ' : ', style: teko(18, color: kHudDim)),
+          TextSpan(text: '${sum('B')}', style: teko(20, color: const Color(0xFF3D8BFF))),
+          TextSpan(text: '  / ${s.target}', style: teko(14, color: kHudDim, w: FontWeight.w500)),
         ]),
         textDirection: TextDirection.ltr,
       );
     }
     final list = s.players.values.toList()..sort((a, b) => b.score(s.mode).compareTo(a.score(s.mode)));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (final p in list.take(4))
-          Text.rich(
-            TextSpan(children: [
-              TextSpan(text: p.name, style: rubik(14, color: p.id == s.myId ? kHudGold : kHudWhite)),
-              TextSpan(text: '  ${p.score(s.mode)}', style: teko(22, color: p.id == s.myId ? kHudGold : kHudWhite)),
-            ]),
-          ),
-        Text('יעד: ${s.target}', style: rubik(12, color: kHudDim, w: FontWeight.w400)),
-      ],
+    final rank = list.indexWhere((p) => p.id == s.myId) + 1;
+    final mine = s.me?.score(s.mode) ?? 0;
+    final lead = list.isEmpty ? null : list.first;
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: '#$rank ', style: teko(18, color: kHudGold).copyWith(fontStyle: FontStyle.italic)),
+        TextSpan(text: '$mine/${s.target}', style: teko(18).copyWith(fontStyle: FontStyle.italic)),
+        if (lead != null && lead.id != s.myId) TextSpan(text: '   ${lead.name} ${lead.score(s.mode)}', style: teko(14, color: kHudDim, w: FontWeight.w500)),
+      ]),
+      textDirection: TextDirection.ltr,
     );
   }
 }

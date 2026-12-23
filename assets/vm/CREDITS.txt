@@ -1,0 +1,3 @@
+First-person renders made in Blender (ci/hand_render.py).
+Gloved hands: WebXR Input Profiles "generic-hand" model, MIT License, Copyright (c) 2019 Amazon (see HANDS_LICENSE_MIT.txt).
+Guns: Quaternius Ultimate Gun Pack, CC0.

@@ -1,7 +1,7 @@
 name: laser_arena
 description: "זירת לייזר - משחק יריות AR דרך המצלמה"
 publish_to: none
-version: 0.5.0+1
+version: 0.6.0+1
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -18,6 +18,7 @@ dependencies:
   firebase_core: ">=3.0.0 <6.0.0"
   firebase_database: ">=11.0.0 <14.0.0"
   geolocator: ">=13.0.0 <15.0.0"
+  vibration: ">=2.0.0 <4.0.0"
 
 dev_dependencies:
   flutter_test:
@@ -29,6 +30,7 @@ flutter:
     - assets/sfx/
     - assets/weapons/
     - assets/fx/
+    - assets/vm/
   fonts:
     - family: Rubik
       fonts:

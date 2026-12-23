@@ -271,49 +271,67 @@ class DamageNumbers extends StatelessWidget {
 // ---------------------------------------------------------------- vertical bars
 
 /// Thin vertical bar with a value label, used for health (left edge) and
-/// ammo (right edge), as in the reference HUD.
+/// ammo cells (right edge), as in the reference HUD.
 class VBar extends StatelessWidget {
   final double value; // 0..1
   final String label;
   final String? sub;
   final Color color;
-  final IconData icon;
   final bool alignRight;
   final double height;
-  const VBar({super.key, required this.value, required this.label, this.sub, required this.color, required this.icon, this.alignRight = false, this.height = 150});
+  final int segments; // 0 = continuous
+  const VBar({super.key, required this.value, required this.label, this.sub, required this.color, this.alignRight = false, this.height = 150, this.segments = 0});
 
   @override
   Widget build(BuildContext context) {
-    final bar = Container(
-      width: 7,
-      height: height,
-      decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(4), border: Border.all(color: const Color(0x33FFFFFF), width: 0.6)),
-      alignment: Alignment.bottomCenter,
-      child: FractionallySizedBox(
-        heightFactor: value.clamp(0.0, 1.0),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(4),
-            gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [color.withValues(alpha: 0.75), color]),
-            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)],
+    const shadow = [Shadow(color: Color(0xAA000000), blurRadius: 4)];
+    final v = value.clamp(0.0, 1.0);
+    Widget bar;
+    if (segments > 0) {
+      final on = (v * segments).ceil();
+      bar = SizedBox(
+        width: 9,
+        height: height,
+        child: Column(children: [
+          for (var i = segments - 1; i >= 0; i--)
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 1.2),
+                decoration: BoxDecoration(
+                  color: i < on ? color : const Color(0x40FFFFFF),
+                  borderRadius: BorderRadius.circular(1),
+                  boxShadow: i < on ? const [BoxShadow(color: Color(0x55000000), blurRadius: 2)] : null,
+                ),
+              ),
+            ),
+        ]),
+      );
+    } else {
+      bar = Container(
+        width: 5,
+        height: height,
+        decoration: BoxDecoration(color: const Color(0x40FFFFFF), borderRadius: BorderRadius.circular(3)),
+        alignment: Alignment.bottomCenter,
+        child: FractionallySizedBox(
+          heightFactor: v,
+          child: Container(
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(3),
+              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)],
+            ),
           ),
         ),
-      ),
-    );
-    final text = Column(
+      );
+    }
+    final text = Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, textDirection: TextDirection.ltr, children: [
+      Text(label, style: teko(20, color: color == kHudWhite ? kHudWhite : color).copyWith(height: 1, fontStyle: FontStyle.italic, shadows: shadow)),
+      if (sub != null) Text(sub!, style: teko(12, color: kHudDim, w: FontWeight.w500).copyWith(height: 1.3, shadows: shadow)),
+    ]);
+    return Column(
       crossAxisAlignment: alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: color),
-        Text(label, style: teko(24, color: kHudWhite).copyWith(height: 1, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 3)])),
-        if (sub != null) Text(sub!, style: teko(15, color: kHudDim, w: FontWeight.w500).copyWith(height: 1)),
-      ],
-    );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      textDirection: TextDirection.ltr,
-      children: alignRight ? [text, const SizedBox(width: 6), bar] : [bar, const SizedBox(width: 6), text],
+      children: [text, const SizedBox(height: 4), bar],
     );
   }
 }

@@ -4,49 +4,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'motion.dart';
+import 'viewmodel_data.dart';
 import 'weapons.dart';
 
-/// Rendered reload poses (gun rolled onto its side and lowered), each as
-/// [left, top, width, height] in the 16:9 render frame.
-const Map<String, List<List<double>>> _reloadPoses = {
-  'rifle': [
-    [0.5391, 0.5222, 0.1641, 0.4778],
-    [0.5398, 0.5639, 0.1812, 0.4361],
-    [0.5375, 0.6028, 0.157, 0.3972],
-  ],
-  'pistol': [
-    [0.5219, 0.6306, 0.1547, 0.3694],
-    [0.5164, 0.6903, 0.1391, 0.3097],
-    [0.5133, 0.7569, 0.1211, 0.2431],
-  ],
-  'shotgun': [
-    [0.5227, 0.5514, 0.1391, 0.4486],
-    [0.518, 0.5569, 0.1211, 0.4431],
-    [0.5195, 0.5764, 0.1039, 0.4236],
-  ],
-  'sniper': [
-    [0.5188, 0.5444, 0.1703, 0.4556],
-    [0.5188, 0.5431, 0.1391, 0.4569],
-    [0.518, 0.5556, 0.1281, 0.4444],
-  ],
-};
-
-/// Drives the first-person weapon: recoil, muzzle flash, ejected shells,
-/// reload and aim-down-sights, plus idle sway from the gyroscope.
+/// Drives the first-person weapon: recoil, muzzle flash, reload and
+/// aim-down-sights. The view reports where the muzzle is on screen so the
+/// game can draw the laser from it.
 class WeaponController extends ChangeNotifier {
   int shotId = 0;
   bool reloading = false;
   bool ads = false;
   DateTime _reloadStart = DateTime.fromMillisecondsSinceEpoch(0);
   int _reloadMs = 1;
+  int reloadCycles = 1; // shotgun: shells pushed in one by one
+
+  /// Where the muzzle currently is on screen (updated by the view).
+  Offset muzzle = Offset.zero;
 
   /// 0..1 through the current reload, 0 when not reloading.
   double get reloadProgress =>
       reloading ? (DateTime.now().difference(_reloadStart).inMilliseconds / _reloadMs).clamp(0.0, 1.0) : 0;
 
-  void startReload(int ms) {
+  void startReload(int ms, {int cycles = 1}) {
     _reloadStart = DateTime.now();
     _reloadMs = math.max(1, ms);
+    reloadCycles = math.max(1, cycles);
     reloading = true;
     notifyListeners();
   }
@@ -67,10 +49,75 @@ class WeaponController extends ChangeNotifier {
   }
 }
 
-class _Shell {
-  Offset p, v;
-  double rot, spin, life;
-  _Shell(this.p, this.v, this.rot, this.spin) : life = 0;
+double _ease(double x) {
+  x = x.clamp(0.0, 1.0);
+  return x * x * (3 - 2 * x);
+}
+
+double _easeOut(double x) {
+  x = x.clamp(0.0, 1.0);
+  return 1 - math.pow(1 - x, 3).toDouble();
+}
+
+double _easeIn(double x) {
+  x = x.clamp(0.0, 1.0);
+  return x * x;
+}
+
+/// One moment of the reload: where every layer is.
+class _ReloadPose {
+  double lift = 0; // 0..1 how far the gun is raised and canted
+  double jolt = 0; // short push (fraction of frame height, + = down)
+  bool noMag = false; // gun drawn without its magazine
+  double oldMag = -1; // -1 hidden, else 0..1 through the fall
+  double hand = -1; // -1 hidden, else 0 = off-screen .. 1 = seated
+  bool handEmpty = false; // hand has let go of the magazine
+}
+
+_ReloadPose _reloadPose(double t, String id, int cycles) {
+  final p = _ReloadPose();
+  if (t <= 0 || t >= 1) return p;
+  // raise and cant the gun, hold, bring it back
+  p.lift = t < 0.14 ? _ease(t / 0.14) : (t < 0.84 ? 1 : 1 - _ease((t - 0.84) / 0.16));
+  if (id == 'shotgun') {
+    // shells pushed into the loading port one by one
+    const a = 0.14, b = 0.84;
+    if (t >= a && t < b) {
+      final f = (t - a) / (b - a) * cycles;
+      final c = f - f.floorToDouble();
+      if (c < 0.45) {
+        p.hand = _easeOut(c / 0.45) * 0.96;
+      } else if (c < 0.6) {
+        p.hand = 0.96 + 0.04 * _ease((c - 0.45) / 0.15);
+        if (c > 0.52) p.jolt = -0.012;
+      } else {
+        p.hand = 1 - _easeIn((c - 0.6) / 0.4);
+        p.handEmpty = true;
+      }
+    }
+    if (t > 0.86 && t < 0.92) p.jolt = 0.02; // pump
+    return p;
+  }
+  // magazine guns
+  if (t >= 0.2) p.noMag = true;
+  if (t >= 0.2 && t < 0.62) p.oldMag = ((t - 0.2) / 0.32).clamp(0.0, 1.0);
+  if (t >= 0.28 && t < 0.56) {
+    p.hand = _easeOut((t - 0.28) / 0.28) * 0.94;
+  } else if (t >= 0.56 && t < 0.62) {
+    p.hand = 0.94 + 0.06 * _ease((t - 0.56) / 0.06);
+  } else if (t >= 0.62 && t < 0.68) {
+    p.hand = 1;
+    p.noMag = false;
+    p.handEmpty = true;
+  } else if (t >= 0.68 && t < 0.84) {
+    p.hand = 1 - _easeIn((t - 0.68) / 0.16);
+    p.handEmpty = true;
+    p.noMag = false;
+  }
+  if (t >= 0.62) p.noMag = false;
+  if (t > 0.6 && t < 0.66) p.jolt = -0.02; // magazine slapped home
+  if (t > 0.8 && t < 0.86) p.jolt = 0.025; // slide / charging handle
+  return p;
 }
 
 class WeaponView extends StatefulWidget {
@@ -94,28 +141,22 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
   int _flashFrame = 0;
   double _flashRot = 0, _flashScale = 1;
   int _lastShot = 0;
-  final List<_Shell> _shells = [];
-
-  double _reload = 0, _ads = 0, _swap = 1;
+  double _ads = 0, _raise = 0;
   double _swayX = 0, _swayY = 0;
-  String _wid = '';
 
   @override
   void initState() {
     super.initState();
-    _wid = widget.weapon.id;
     _ticker = createTicker(_tick)..start();
   }
 
   @override
-  void didUpdateWidget(covariant WeaponView old) {
-    super.didUpdateWidget(old);
-    if (widget.weapon.id != _wid) {
-      _wid = widget.weapon.id;
-      _swap = 0;
-      _shells.clear();
-      _kick = 0;
-      _kickV = 0;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final vm = viewmodels[widget.weapon.id];
+    if (vm == null) return;
+    for (final l in [vm.idle, vm.nomag, vm.mag, vm.lhand, vm.lhandE]) {
+      if (l != null) precacheImage(AssetImage(l.asset), context);
     }
   }
 
@@ -135,192 +176,149 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     if (c.shotId != _lastShot) {
       _lastShot = c.shotId;
       _kickV += 26 * (0.85 + _rng.nextDouble() * 0.3);
-      _flash = 0.04;
+      _flash = 0.05;
       _flashFrame = _rng.nextInt(4);
       _flashRot = _rng.nextDouble() * math.pi;
       _flashScale = 0.8 + _rng.nextDouble() * 0.4;
-      if (!w.boltAction) {
-        _shells.add(_Shell(
-          w.ejectPort,
-          Offset(0.35 + _rng.nextDouble() * 0.25, -(0.9 + _rng.nextDouble() * 0.4)),
-          _rng.nextDouble() * 6,
-          (_rng.nextDouble() - 0.5) * 30,
-        ));
-        if (_shells.length > 10) _shells.removeAt(0);
-      }
     }
-
     final k = 1000.0 / w.recoilMs * 4.5;
     _kickV += (-(k * k) * _kick - 2 * k * 0.75 * _kickV) * dt;
     _kick += _kickV * dt;
     _flash = math.max(0, _flash - dt);
-
-    for (final s in _shells) {
-      s.v += Offset(0, 3.2 * dt);
-      s.p += s.v * dt;
-      s.rot += s.spin * dt;
-      s.life += dt;
-    }
-    _shells.removeWhere((s) => s.life > 1.0);
-
-    _reload += ((c.reloading ? 1 : 0) - _reload) * math.min(1, dt * 9);
     _ads += ((c.ads ? 1 : 0) - _ads) * math.min(1, dt * 12);
-    _swap += (1 - _swap) * math.min(1, dt * 7);
+    _raise += (1 - _raise) * math.min(1, dt * 5);
     _swayX += (widget.motion.swayX - _swayX) * math.min(1, dt * 6);
     _swayY += (widget.motion.swayY - _swayY) * math.min(1, dt * 6);
     setState(() {});
   }
 
-  bool _precached = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_precached) return;
-    _precached = true;
-    for (final id in _reloadPoses.keys) {
-      for (var i = 1; i <= 3; i++) {
-        precacheImage(AssetImage('assets/weapons/${id}_r$i.png'), context);
-      }
-    }
-  }
-
-  /// How far into the reload pose we are (0 = ready, 1 = fully rolled).
-  static double _poseLevel(double t) {
-    double ease(double x) => x * x * (3 - 2 * x);
-    if (t <= 0) return 0;
-    if (t < 0.18) return ease(t / 0.18);
-    if (t < 0.72) return 1;
-    if (t < 0.92) return 1 - ease((t - 0.72) / 0.2);
-    return 0;
-  }
-
-  /// Small jolts at the moments the magazine comes out, goes in and the
-  /// bolt is racked, so the reload reads as physical.
-  static double _jolt(double t) {
-    double bump(double at, double width, double amp) {
-      final d = (t - at) / width;
-      return d.abs() >= 1 ? 0 : amp * math.cos(d * math.pi / 2);
-    }
-
-    return bump(0.27, 0.06, 0.05) - bump(0.6, 0.05, 0.07) + bump(0.86, 0.04, 0.06);
-  }
-
   @override
   Widget build(BuildContext context) {
     final w = widget.weapon;
-    final rp = widget.controller.reloadProgress;
-    final level = _poseLevel(rp);
-    final poses = _reloadPoses[w.id];
-    final pose = poses == null || level < 0.12 ? 0 : (level < 0.45 ? 1 : (level < 0.8 ? 2 : 3));
+    final vm = viewmodels[w.id];
+    if (vm == null) return const SizedBox.shrink();
+    final c = widget.controller;
+    final rp = _reloadPose(c.reloadProgress, w.id, c.reloadCycles);
+
     return LayoutBuilder(builder: (context, box) {
       final sw = box.maxWidth, sh = box.maxHeight;
-      // the renders are 16:9; fit that frame to the screen width, bottom-aligned
-      final fw = math.min(sw, sh * 16 / 9) * 0.98; // keep the gun modest and centred
+      // the renders are a 16:9 frame (plus room below for the arms); its
+      // centre is the camera's aim point, so centre it on the crosshair
+      final fw = sw * 0.9;
       final fh = fw * 9 / 16;
-      final frameTop = sh - fh;
-      final gx = (fw - sw) / 2;
-      final rect = Rect.fromLTWH(w.left * fw - gx, frameTop + w.top * fh, w.width * fw, w.height * fh);
-      final pr = pose == 0 ? null : poses![pose - 1];
-      final spriteRect = pr == null ? rect : Rect.fromLTWH(pr[0] * fw - gx, frameTop + pr[1] * fh, pr[2] * fw, pr[3] * fh);
-      final sprite = pose == 0 ? w.sprite : 'assets/weapons/${w.id}_r$pose.png';
+      final ox = (sw - fw) / 2, oy = (sh - fh) / 2;
+      Rect place(Rect r) => Rect.fromLTWH(ox + r.left * fw, oy + r.top * fh, r.width * fw, r.height * fh);
+      Offset pt(Offset p) => Offset(ox + p.dx * fw, oy + p.dy * fh);
 
       final kick = _kick.clamp(-0.5, 2.0);
-      final breathe = math.sin(_t * 1.6) * 0.005 * sh;
+      final breathe = math.sin(_t * 1.6) * 0.004 * sh;
       final sx = (-_swayX * 0.025 * sw).clamp(-sw * 0.03, sw * 0.03);
       final sy = (_swayY * 0.025 * sh).clamp(-sh * 0.03, sh * 0.03);
-      // rendered poses do most of the reload; keep a little drop + the jolts
-      final drop = (level * 0.12 + _jolt(rp) + (1 - _swap) * 0.8) * rect.height + (poses == null ? _reload * 0.45 * rect.height : 0);
-      final tilt = (poses == null ? _reload * 0.25 : level * 0.05) + (1 - _swap) * 0.2;
-      final adsDy = _ads * rect.height * 0.12;
+      final pivot = pt(vm.pivot);
 
-      final dx = kick * w.recoilKick * sw * 0.5 + sx;
-      final dy = kick * w.recoilKick * sh * 0.7 + sy + breathe + drop + adsDy;
-      final rot = kick * w.recoilRot * 0.5 + tilt;
-      final scale = 1 + kick * 0.015;
+      // aim down sights: bring the muzzle toward the centre and up a little
+      final m0 = pt(vm.muzzle);
+      final adsDx = (sw / 2 - m0.dx) * 0.55 * _ads;
+      final adsDy = -fh * 0.05 * _ads;
 
-      final muzzle = Offset(w.muzzleX * rect.width, w.muzzleY * rect.height);
-      final fs = fw * w.flashSize * _flashScale;
-      final shellW = fw * (w.shotgunShell ? 0.022 : 0.012);
+      final lift = rp.lift;
+      final dx = sx + adsDx - lift * fw * vm.reloadShift.dx + kick * w.recoilKick * sw * 0.25;
+      final dy = sy + breathe + adsDy - lift * fh * vm.reloadShift.dy + kick * w.recoilKick * sh * 0.9 + rp.jolt * fh + (1 - _raise) * fh * 0.6;
+      final rot = lift * vm.reloadCant - kick * w.recoilRot * 0.35;
+      final scale = 1 + kick * 0.02 + _ads * 0.04;
 
-      return Stack(
-        clipBehavior: Clip.none,
-        children: [
-          if (_flash > 0)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: Alignment(
-                        ((rect.left + muzzle.dx + dx) / sw) * 2 - 1,
-                        ((rect.top + muzzle.dy + dy) / sh) * 2 - 1,
-                      ),
-                      radius: 0.6,
-                      colors: const [Color(0x2EFFB45A), Color(0x00FFB45A)],
-                    ),
-                  ),
-                ),
-              ),
+      // muzzle on screen after the transform
+      Offset tf(Offset p) {
+        final v = p - pivot;
+        final cs = math.cos(rot), sn = math.sin(rot);
+        return pivot + Offset(v.dx * cs - v.dy * sn, v.dx * sn + v.dy * cs) * scale + Offset(dx, dy);
+      }
+
+      c.muzzle = tf(m0);
+
+      Widget img(VmLayer l, {double opacity = 1}) {
+        final r = place(l.r);
+        return Positioned.fromRect(
+          rect: r,
+          child: Opacity(
+            opacity: opacity.clamp(0.0, 1.0),
+            child: Image.asset(l.asset, fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
+          ),
+        );
+      }
+
+      final layers = <Widget>[];
+      // old magazine falling out (behind the gun)
+      if (rp.oldMag >= 0 && vm.mag != null) {
+        final f = rp.oldMag;
+        final r = place(vm.mag!.r);
+        layers.add(Positioned.fromRect(
+          rect: r.shift(Offset(f * fw * 0.03, f * f * fh * 0.9)),
+          child: Transform.rotate(
+            angle: f * 0.7,
+            child: Opacity(
+              opacity: (1 - _ease((f - 0.6) / 0.4)).clamp(0.0, 1.0),
+              child: Image.asset(vm.mag!.asset, fit: BoxFit.fill, gaplessPlayback: true),
             ),
-          Positioned.fromRect(
-            rect: spriteRect,
-            child: Transform.translate(
-              offset: Offset(dx, dy),
-              child: Transform.rotate(
-                angle: rot,
-                alignment: const Alignment(0.7, 1),
-                child: Transform.scale(
-                  scale: scale,
-                  alignment: Alignment.bottomRight,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Image.asset(sprite, width: spriteRect.width, height: spriteRect.height, fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
-                      for (final s in _shells)
-                        Positioned(
-                          left: s.p.dx * rect.width,
-                          top: s.p.dy * rect.height,
-                          child: Opacity(
-                            opacity: (1 - s.life).clamp(0.0, 1.0),
-                            child: Transform.rotate(
-                              angle: s.rot,
-                              child: Container(
-                                width: shellW,
-                                height: shellW * 0.38,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(1.5),
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: w.shotgunShell
-                                        ? const [Color(0xFFD8463C), Color(0xFF7A1B16)]
-                                        : const [Color(0xFFF7D27A), Color(0xFF9C7026)],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (_flash > 0)
-                        Positioned(
-                          left: muzzle.dx - fs / 2,
-                          top: muzzle.dy - fs / 2,
-                          width: fs,
-                          height: fs,
-                          child: Transform.rotate(
-                            angle: _flashRot,
-                            child: Image.asset('assets/fx/flash$_flashFrame.png', fit: BoxFit.fill),
-                          ),
-                        ),
-                    ],
-                  ),
+          ),
+        ));
+      }
+      // gun with the right hand
+      final gunLayer = rp.noMag && vm.nomag != null ? vm.nomag! : vm.idle;
+      layers.add(img(gunLayer));
+      // left hand bringing the new magazine / shell (masked by the gun at its end pose)
+      if (rp.hand >= 0) {
+        final l = rp.handEmpty ? vm.lhandE : vm.lhand;
+        final off = Offset(-fw * 0.16, fh * 0.75) * (1 - rp.hand);
+        final r = place(l.r).shift(off);
+        layers.add(Positioned.fromRect(
+          rect: r,
+          child: Transform.rotate(
+            angle: (1 - rp.hand) * -0.5,
+            alignment: Alignment.topCenter,
+            child: Image.asset(l.asset, fit: BoxFit.fill, gaplessPlayback: true),
+          ),
+        ));
+      }
+      // muzzle flash
+      if (_flash > 0) {
+        final fs = fw * 0.05 * _flashScale * (w.id == 'shotgun' ? 1.5 : 1);
+        layers.add(Positioned(
+          left: m0.dx - fs / 2,
+          top: m0.dy - fs / 2,
+          width: fs,
+          height: fs,
+          child: Transform.rotate(
+            angle: _flashRot,
+            child: Image.asset('assets/fx/flash$_flashFrame.png', fit: BoxFit.fill),
+          ),
+        ));
+      }
+
+      return Stack(clipBehavior: Clip.none, children: [
+        if (_flash > 0)
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment((c.muzzle.dx / sw) * 2 - 1, (c.muzzle.dy / sh) * 2 - 1),
+                  radius: 0.7,
+                  colors: const [Color(0x33FFB45A), Color(0x00FFB45A)],
                 ),
               ),
             ),
           ),
-        ],
-      );
+        Positioned.fill(
+          child: Transform(
+            transform: Matrix4.identity()
+              ..translate(dx + pivot.dx, dy + pivot.dy)
+              ..rotateZ(rot)
+              ..scale(scale)
+              ..translate(-pivot.dx, -pivot.dy),
+            child: Stack(clipBehavior: Clip.none, children: layers),
+          ),
+        ),
+      ]);
     });
   }
 }

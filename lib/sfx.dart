@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 
+import 'settings.dart';
+
 /// Round-robin sound player so rapid fire can overlap.
 /// Gunshots are real recordings; each weapon has two takes for variety.
 class Sfx {
@@ -31,7 +33,7 @@ class Sfx {
     if (_variants.contains(name) && _rng.nextBool()) file = '${name}2';
     final p = _players[_next];
     _next = (_next + 1) % _players.length;
-    p.play(AssetSource('sfx/$file.wav'), volume: volume, mode: PlayerMode.lowLatency).catchError((_) {});
+    p.play(AssetSource('sfx/$file.wav'), volume: (volume * Settings.volume).clamp(0.0, 1.0), mode: PlayerMode.lowLatency).catchError((_) {});
   }
 
   Future<void> dispose() async {

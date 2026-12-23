@@ -9,6 +9,8 @@ import 'loadout_screen.dart';
 import 'lobby_screen.dart';
 import 'main.dart';
 import 'match.dart';
+import 'store.dart';
+import 'ui.dart';
 import 'weapons.dart';
 
 /// Waiting room: code, players, teams and rules. Moves everyone into the
@@ -72,7 +74,7 @@ class _RoomScreenState extends State<RoomScreen> {
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Stack(fit: StackFit.expand, children: [
-          const MenuBackground(),
+          const ArenaBackground(),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
@@ -83,7 +85,7 @@ class _RoomScreenState extends State<RoomScreen> {
                   const SizedBox(width: 14),
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('חדר משחק', style: rubik(12, color: _gold)),
-                    Text('${s.mode.title} · ${s.teams ? 'קבוצות' : 'כל אחד לעצמו'} · יעד ${s.target}', style: rubik(14, color: Colors.white70, w: FontWeight.w400)),
+                    Text('${s.mode.title} · ${s.teams ? 'קבוצות' : 'כל אחד לעצמו'} · יעד ${s.target} · נשק ${weapons[s.weaponIndex.clamp(0, weapons.length - 1)].code}${s.grenades ? ' · רימונים' : ''}', style: rubik(14, color: Colors.white70, w: FontWeight.w400)),
                   ]),
                   const Spacer(),
                   GestureDetector(
@@ -294,70 +296,108 @@ class _RoomScreenState extends State<RoomScreen> {
   }
 }
 
-/// Bottom sheet to choose the rules of a new room.
+/// Bottom sheet to choose the rules of a new room: mode, goal, the one
+/// weapon everyone plays with, and whether grenades are allowed.
 class CreateRoomSheet extends StatefulWidget {
-  final void Function(GameMode mode, int target, bool teams) onCreate;
-  const CreateRoomSheet({super.key, required this.onCreate});
+  final bool teams;
+  final int weapon;
+  final GameMode? mode;
+  final void Function(GameMode mode, int target, bool teams, int weapon, bool grenades) onCreate;
+  const CreateRoomSheet({super.key, required this.onCreate, this.teams = false, this.weapon = 0, this.mode});
 
   @override
   State<CreateRoomSheet> createState() => _CreateRoomSheetState();
 }
 
 class _CreateRoomSheetState extends State<CreateRoomSheet> {
-  GameMode _mode = GameMode.hits;
-  int _target = 10;
-  bool _teams = false;
+  late GameMode _mode = widget.mode ?? GameMode.hits;
+  late int _target = _options[1];
+  late bool _teams = widget.teams;
+  late int _weapon = widget.weapon;
+  bool _grenades = false;
 
   List<int> get _options => _mode == GameMode.hits ? const [5, 10, 20, 30] : const [3, 5, 10, 15];
 
+  Widget _chip(String label, bool on, VoidCallback tap) => GestureDetector(
+        onTap: tap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          margin: const EdgeInsets.only(left: 6),
+          decoration: BoxDecoration(color: on ? kGo : kPanel, border: Border.all(color: on ? kMint : Colors.white12)),
+          child: Text(label, style: rubik(14, color: on ? Colors.white : Colors.white70)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final canGrenade = Store.grenadesUnlocked;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('חדר חדש', style: rubik(22, w: FontWeight.w900)),
-            const SizedBox(height: 12),
-            SegmentedButton<GameMode>(
-              segments: const [
-                ButtonSegment(value: GameMode.hits, label: Text('פגיעות')),
-                ButtonSegment(value: GameMode.hp, label: Text('חיים ונזק')),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (v) => setState(() {
-                _mode = v.first;
-                _target = _options[1];
-              }),
-            ),
+            Text('CREATE ROOM', style: title(30)),
             const SizedBox(height: 8),
-            Text(_mode.goal(_target), style: rubik(14, color: AppColors.mute, w: FontWeight.w400)),
-            const SizedBox(height: 12),
-            Text(_mode == GameMode.hits ? 'כמה פגיעות לניצחון' : 'כמה חיסולים לניצחון', style: rubik(15)),
-            const SizedBox(height: 6),
-            Wrap(spacing: 8, children: [
-              for (final o in _options)
-                ChoiceChip(label: Text('$o'), selected: _target == o, onSelected: (_) => setState(() => _target = o)),
+            Row(children: [
+              Text('מצב:', style: rubik(14, color: Colors.white60)),
+              const SizedBox(width: 6),
+              _chip('פגיעות', _mode == GameMode.hits, () => setState(() {
+                    _mode = GameMode.hits;
+                    _target = _options[1];
+                  })),
+              _chip('חיים ונזק', _mode == GameMode.hp, () => setState(() {
+                    _mode = GameMode.hp;
+                    _target = _options[1];
+                  })),
+              const SizedBox(width: 18),
+              _chip(_teams ? 'קבוצות' : 'כל אחד לעצמו', true, () => setState(() => _teams = !_teams)),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
+            Text(_mode.goal(_target), style: rubik(12, color: Colors.white54, w: FontWeight.w400)),
+            const SizedBox(height: 10),
+            Row(children: [
+              Text(_mode == GameMode.hits ? 'פגיעות לניצחון:' : 'חיסולים לניצחון:', style: rubik(14, color: Colors.white60)),
+              const SizedBox(width: 6),
+              for (final o in _options) _chip('$o', _target == o, () => setState(() => _target = o)),
+            ]),
+            const SizedBox(height: 12),
+            Text('הנשק של כולם במשחק', style: rubik(14, color: Colors.white60)),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 70,
+              child: Row(children: [
+                for (var i = 0; i < weapons.length; i++)
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _weapon = i),
+                      child: Container(
+                        margin: const EdgeInsets.only(left: 6),
+                        decoration: BoxDecoration(
+                          color: i == _weapon ? const Color(0xFF214A7E) : kPanel,
+                          border: Border.all(color: i == _weapon ? kMint : Colors.white12, width: i == _weapon ? 2 : 1),
+                        ),
+                        child: Column(children: [
+                          Expanded(child: Padding(padding: const EdgeInsets.all(4), child: Image.asset(weapons[i].thumb, fit: BoxFit.contain))),
+                          Text(weapons[i].code, style: title(14)),
+                        ]),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 6),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('קבוצות (אדומים מול כחולים)'),
-              value: _teams,
-              onChanged: (v) => setState(() => _teams = v),
+              title: Text('לאפשר רימונים', style: rubik(15)),
+              subtitle: Text(canGrenade ? 'רק שחקנים שפתחו רימונים בחנות יוכלו לזרוק' : 'פתחו רימונים בחנות כדי להשתמש בהם', style: rubik(11, color: Colors.white54, w: FontWeight.w400)),
+              value: _grenades,
+              onChanged: (v) => setState(() => _grenades = v),
             ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: AppColors.hot, foregroundColor: Colors.white),
-                onPressed: () => widget.onCreate(_mode, _target, _teams),
-                child: Text('יצירת חדר', style: rubik(18, w: FontWeight.w900)),
-              ),
-            ),
+            const SizedBox(height: 6),
+            SlantButton(label: 'CREATE', color: kGo, height: 50, onTap: () => widget.onCreate(_mode, _target, _teams, _weapon, _grenades)),
           ],
         ),
       ),

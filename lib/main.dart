@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'hud.dart';
+import 'home_screen.dart';
 import 'lobby_screen.dart';
 
 void main() {
@@ -62,7 +63,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       if (st == AnimationStatus.completed && mounted) {
         Navigator.of(context).pushReplacement(PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 500),
-          pageBuilder: (_, __, ___) => const LobbyScreen(),
+          pageBuilder: (_, __, ___) => const HomeScreen(),
           transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
         ));
       }

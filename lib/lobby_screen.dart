@@ -93,9 +93,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
       isScrollControlled: true,
       backgroundColor: AppColors.card,
       builder: (ctx) => SingleChildScrollView(
-        child: CreateRoomSheet(onCreate: (mode, target, teams) {
+        child: CreateRoomSheet(onCreate: (mode, target, teams, weapon, grenades) {
           Navigator.of(ctx).pop();
-          _run(() => MatchSession.create(name: _name.text.trim(), color: _color, mode: mode, target: target, teams: teams), 'לא הצלחתי ליצור חדר');
+          _run(() => MatchSession.create(name: _name.text.trim(), color: _color, mode: mode, target: target, teams: teams, weapon: weapon, grenades: grenades), 'לא הצלחתי ליצור חדר');
         }),
       ),
     );

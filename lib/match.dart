@@ -14,6 +14,7 @@ class Net {
   static bool _ready = false;
   static late FirebaseDatabase db;
   static late String myId;
+  static String get myIdOrEmpty => _ready ? myId : '';
 
   static Future<void> init() async {
     if (_ready) return;
@@ -118,6 +119,8 @@ class MatchSession extends ChangeNotifier {
   GameMode mode = GameMode.hits;
   int target = 10;
   bool teams = false;
+  int weaponIndex = 0; // everyone plays with the weapon the host picked
+  bool grenades = false;
   String state = 'lobby';
   String? winner; // player id or 'A'/'B'
   bool closed = false;
@@ -154,6 +157,8 @@ class MatchSession extends ChangeNotifier {
     required GameMode mode,
     required int target,
     required bool teams,
+    int weapon = 0,
+    bool grenades = false,
   }) async {
     await Net.init();
     final r = math.Random();
@@ -169,6 +174,8 @@ class MatchSession extends ChangeNotifier {
       'mode': mode.name,
       'target': target,
       'teams': teams,
+      'weapon': weapon,
+      'grenades': grenades,
       'state': 'lobby',
       'createdAt': ServerValue.timestamp,
       'players': {Net.myId: _freshPlayer(name, color, 'A')},
@@ -211,6 +218,8 @@ class MatchSession extends ChangeNotifier {
       mode = v['mode'] == 'hp' ? GameMode.hp : GameMode.hits;
       target = ((v['target'] ?? 10) as num).toInt();
       teams = v['teams'] == true;
+      weaponIndex = ((v['weapon'] ?? 0) as num).toInt();
+      grenades = v['grenades'] == true;
       state = (v['state'] ?? 'lobby').toString();
       winner = v['winner']?.toString();
       final ps = <String, PlayerState>{};
@@ -237,7 +246,9 @@ class MatchSession extends ChangeNotifier {
   }
 
   Future<void> setTeam(String team) => room.child('players/$myId/team').set(team);
-  Future<void> setRules({GameMode? mode, int? target, bool? teams}) => room.update({
+  Future<void> setRules({GameMode? mode, int? target, bool? teams, int? weapon, bool? grenades}) => room.update({
+        if (weapon != null) 'weapon': weapon,
+        if (grenades != null) 'grenades': grenades,
         if (mode != null) 'mode': mode.name,
         if (target != null) 'target': target,
         if (teams != null) 'teams': teams,
@@ -361,5 +372,46 @@ class MatchSession extends ChangeNotifier {
     _evSub?.cancel();
     _events.close();
     super.dispose();
+  }
+}
+
+
+/// All-time standings shared by every player (top 50 shown in the app).
+class Standings {
+  static Future<void> record({required String name, required int kills, required int hits, required bool won}) async {
+    try {
+      await Net.init();
+      await Net.db.ref('leaderboard/${Net.myId}').update({
+        'name': name,
+        'kills': ServerValue.increment(kills),
+        'hits': ServerValue.increment(hits),
+        'wins': ServerValue.increment(won ? 1 : 0),
+        'matches': ServerValue.increment(1),
+        'ts': ServerValue.timestamp,
+      });
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> top() async {
+    await Net.init();
+    final snap = await Net.db.ref('leaderboard').orderByChild('kills').limitToLast(50).get();
+    final out = <Map<String, dynamic>>[];
+    final v = snap.value;
+    if (v is Map) {
+      v.forEach((k, p) {
+        if (p is Map) {
+          out.add({
+            'id': k.toString(),
+            'name': (p['name'] ?? '?').toString(),
+            'kills': ((p['kills'] ?? 0) as num).toInt(),
+            'wins': ((p['wins'] ?? 0) as num).toInt(),
+            'hits': ((p['hits'] ?? 0) as num).toInt(),
+            'matches': ((p['matches'] ?? 0) as num).toInt(),
+          });
+        }
+      });
+    }
+    out.sort((a, b) => (b['kills'] as int).compareTo(a['kills'] as int));
+    return out;
   }
 }
