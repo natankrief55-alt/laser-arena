@@ -35,8 +35,8 @@ class Buzz {
 
   static Future<void> _probe() async {
     try {
-      _has = await Vibration.hasVibrator() ?? false;
-      _amp = await Vibration.hasAmplitudeControl() ?? false;
+      _has = await Vibration.hasVibrator() == true;
+      _amp = await Vibration.hasAmplitudeControl() == true;
     } catch (_) {
       _has = false;
       _amp = false;

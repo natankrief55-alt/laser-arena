@@ -591,7 +591,7 @@ class _HomeScreenState extends State<HomeScreen> {
               StatBar('RECHARGE', '${(w.reloadMs / 1000).toStringAsFixed(1)} S', 1 - (w.reloadMs - 1500) / 2500),
               StatBar('RANGE', '${(w.range * 100).round()}', w.range),
               const SizedBox(height: 6),
-              Text(w.desc, style: rubik(11, color: Colors.white60, w: FontWeight.w400)),
+              Text(w.desc, maxLines: 3, overflow: TextOverflow.ellipsis, style: rubik(11, color: Colors.white60, w: FontWeight.w400)),
               const Spacer(),
               SlantButton(label: '▶  TRY', color: kBlue, height: 40, fontSize: 18, onTap: _practice),
             ]),
@@ -724,7 +724,7 @@ class _HomeScreenState extends State<HomeScreen> {
       Text('UPGRADES', style: teko(14, color: Colors.white60, w: FontWeight.w500).copyWith(letterSpacing: 2)),
       const SizedBox(height: 6),
       SizedBox(
-        height: 120,
+        height: 134,
         child: ListView(scrollDirection: Axis.horizontal, children: [
           _item('grenades', Store.grenadesPrice, 'רימונים', 'פותח רימונים בחדרים שהמארח מאפשר', Icons.blur_circular, const Color(0xFF6B7B3A)),
           for (var i = 1; i < Settings.laserColors.length; i++)

@@ -206,7 +206,8 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       // centre is the camera's aim point, so centre it on the crosshair
       final fw = sw * 0.9;
       final fh = fw * 9 / 16;
-      final ox = (sw - fw) / 2, oy = (sh - fh) / 2;
+      // keep the frame's right edge on the screen edge so the sleeve never shows a cut
+      final ox = sw - fw, oy = (sh - fh) / 2;
       Rect place(Rect r) => Rect.fromLTWH(ox + r.left * fw, oy + r.top * fh, r.width * fw, r.height * fh);
       Offset pt(Offset p) => Offset(ox + p.dx * fw, oy + p.dy * fh);
 

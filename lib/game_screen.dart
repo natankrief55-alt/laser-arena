@@ -1063,11 +1063,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   Widget _stat(IconData i, String v, String l) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(textDirection: TextDirection.ltr, children: [
           Icon(i, color: kHudDim, size: 18),
           const SizedBox(width: 10),
-          Text(v, style: teko(30).copyWith(fontStyle: FontStyle.italic, height: 1)),
+          Text(v, style: teko(26).copyWith(fontStyle: FontStyle.italic, height: 1)),
           const SizedBox(width: 10),
           Text(l, style: rubik(12, color: kHudDim, w: FontWeight.w400)),
         ]),
@@ -1523,79 +1523,6 @@ class _HitDirPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _HitDirPainter old) => true;
-}
-
-/// Heading-up radar: teammates always, enemies briefly after they fire.
-class _RadarPainter extends CustomPainter {
-  final MatchSession session;
-  final dynamic me; // Position?
-  final double heading;
-  final Map<String, DateTime> pings;
-  final String gpsStatus;
-  static const range = 60.0; // metres to the edge
-  _RadarPainter({required this.session, required this.me, required this.heading, required this.pings, required this.gpsStatus});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width / 2;
-    canvas.drawCircle(c, r, Paint()..color = const Color(0x77000000));
-    final ring = Paint()
-      ..color = const Color(0x33FFFFFF)
-      ..style = PaintingStyle.stroke;
-    canvas.drawCircle(c, r, ring..strokeWidth = 1.5);
-    canvas.drawCircle(c, r / 2, ring..strokeWidth = 1);
-    // view cone
-    final cone = Path()
-      ..moveTo(c.dx, c.dy)
-      ..arcTo(Rect.fromCircle(center: c, radius: r), -math.pi / 2 - 0.55, 1.1, false)
-      ..close();
-    canvas.drawPath(cone, Paint()..color = const Color(0x22FFFFFF));
-    canvas.drawCircle(c, 4, Paint()..color = kHudGold);
-    if (me == null) {
-      final tp = TextPainter(
-        text: TextSpan(text: gpsStatus.isEmpty ? 'GPS…' : gpsStatus, style: rubik(10, color: kHudDim, w: FontWeight.w400)),
-        textDirection: TextDirection.rtl,
-      )..layout(maxWidth: size.width);
-      tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy + 10));
-      return;
-    }
-    final mine = session.me;
-    final now = DateTime.now();
-    for (final p in session.players.values) {
-      if (p.id == session.myId || !p.hasLoc) continue;
-      final mate = session.teams && mine != null && p.team == mine.team;
-      final ping = pings[p.id];
-      final visible = mate || (ping != null && now.difference(ping).inMilliseconds < 3000);
-      if (!visible) continue;
-      final d = Geo.distance(me.latitude, me.longitude, p.lat!, p.lng!);
-      final b = Geo.angleDiff(Geo.bearing(me.latitude, me.longitude, p.lat!, p.lng!), heading) * math.pi / 180;
-      final rr = math.min(d / range, 1.0) * (r - 6);
-      final pos = c + Offset(math.sin(b) * rr, -math.cos(b) * rr);
-      canvas.drawCircle(pos, 5, Paint()..color = mate ? const Color(0xFF3D8BFF) : kHudRed);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RadarPainter old) => true;
-}
-
-
-/// Thin PUBG-style health bar.
-class _HealthBar extends StatelessWidget {
-  final double hp;
-  const _HealthBar({required this.hp});
-
-  @override
-  Widget build(BuildContext context) {
-    final col = hp > 50 ? kHudWhite : (hp > 25 ? kHudGold : kHudRed);
-    return Container(
-      height: 8,
-      decoration: BoxDecoration(color: const Color(0x55000000), border: Border.all(color: const Color(0x55FFFFFF))),
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(widthFactor: (hp / 100).clamp(0.0, 1.0), child: Container(color: col)),
-    );
-  }
 }
 
 

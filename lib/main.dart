@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import 'hud.dart';
 import 'home_screen.dart';
-import 'lobby_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
