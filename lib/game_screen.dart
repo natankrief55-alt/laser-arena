@@ -149,12 +149,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      _stopCamera();
-    } else if (state == AppLifecycleState.resumed && _cam == null) {
+    // the permission prompt makes the app "inactive" for a moment: ignore that,
+    // only release the camera when the app really goes to the background
+    if (state == AppLifecycleState.paused) {
+      if (!_starting) _stopCamera();
+    } else if (state == AppLifecycleState.resumed && _cam == null && !_starting) {
       _startCamera();
     }
   }
+
+  bool _starting = false;
 
   void _tick(Duration now) {
     final dt = math.min(0.05, (now - _lastTick).inMicroseconds / 1e6);
@@ -176,16 +180,33 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   Future<void> _startCamera() async {
+    if (_starting) return;
+    _starting = true;
     try {
       final cams = await availableCameras();
       final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-      final ctrl = CameraController(
-        back,
-        ResolutionPreset.high,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
-      );
-      await ctrl.initialize();
+      CameraController? ctrl;
+      Object? lastError;
+      // some phones refuse the higher stream size together with analysis: fall back
+      for (final preset in const [ResolutionPreset.high, ResolutionPreset.medium, ResolutionPreset.low]) {
+        ctrl = CameraController(
+          back,
+          preset,
+          enableAudio: false,
+          imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.nv21 : ImageFormatGroup.bgra8888,
+        );
+        try {
+          await ctrl.initialize();
+          lastError = null;
+          break;
+        } catch (e) {
+          lastError = e;
+          await ctrl.dispose();
+          ctrl = null;
+          await Future.delayed(const Duration(milliseconds: 300));
+        }
+      }
+      if (ctrl == null) throw lastError ?? 'camera';
       try {
         await ctrl.lockCaptureOrientation(DeviceOrientation.landscapeLeft);
       } catch (_) {}
@@ -202,11 +223,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _error = null;
       });
     } on CameraException catch (e) {
-      setState(() => _error = e.code == 'CameraAccessDenied'
-          ? 'אין הרשאה למצלמה. הגדרות ← אפליקציות ← זירת לייזר ← הרשאות ← מצלמה.'
-          : 'שגיאת מצלמה: ${e.description ?? e.code}');
+      if (mounted) {
+        setState(() => _error = e.code == 'CameraAccessDenied'
+            ? 'אין הרשאה למצלמה. הגדרות ← אפליקציות ← זירת לייזר ← הרשאות ← מצלמה.'
+            : 'שגיאת מצלמה: ${e.description ?? e.code}');
+      }
     } catch (e) {
-      setState(() => _error = 'שגיאת מצלמה: $e');
+      if (mounted) setState(() => _error = 'שגיאת מצלמה: $e');
+    } finally {
+      _starting = false;
     }
   }
 
@@ -749,7 +774,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 children: [
                   Text(_error ?? 'פותח מצלמה…', textAlign: TextAlign.center, style: rubik(18)),
                   const SizedBox(height: 16),
-                  if (_error != null) FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('חזרה')),
+                  if (_error != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      FilledButton(
+                        onPressed: () {
+                          setState(() => _error = null);
+                          _startCamera();
+                        },
+                        child: const Text('נסה שוב'),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('חזרה')),
+                    ]),
                 ],
               ),
             ),
