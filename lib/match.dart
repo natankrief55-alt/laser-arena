@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firebase_config.dart';
+import 'remote_config.dart';
 import 'weapons.dart';
 
 /// Connection to Firebase + this device's player id.
@@ -23,7 +25,17 @@ class Net {
     }
     db = FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: firebaseOptions.databaseURL);
     final p = await SharedPreferences.getInstance();
-    var id = p.getString('pid');
+    // A real (anonymous) account per device, so the database rules can make
+    // sure every player only writes their own data. Falls back to a local id
+    // if anonymous sign-in isn't switched on in the Firebase console yet.
+    String? id;
+    try {
+      final auth = FirebaseAuth.instance;
+      final u = auth.currentUser ?? (await auth.signInAnonymously().timeout(const Duration(seconds: 8))).user;
+      id = u?.uid;
+      if (id != null) await p.setString('pid', id);
+    } catch (_) {}
+    id ??= p.getString('pid');
     if (id == null) {
       final r = math.Random();
       id = List.generate(12, (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[r.nextInt(36)]).join();
@@ -255,6 +267,7 @@ class MatchSession extends ChangeNotifier {
       });
 
   Future<void> start() async {
+    RC.countMatch();
     final upd = <String, Object?>{'state': 'playing', 'winner': null, 'events': null, 'startedAt': ServerValue.timestamp};
     for (final id in players.keys) {
       upd['players/$id/hp'] = 100;

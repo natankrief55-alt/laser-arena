@@ -20,8 +20,10 @@ import 'fx.dart';
 import 'store.dart';
 import 'shot_fx.dart';
 import 'drones.dart';
+import 'soldiers.dart';
 import 'settings.dart';
 import 'wallet.dart';
+import 'remote_config.dart';
 import 'ui.dart';
 import 'weapons.dart';
 
@@ -82,7 +84,8 @@ class GameScreen extends StatefulWidget {
   final int shirt;
   final MatchSession? session;
   final int startWeapon;
-  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0});
+  final bool soldiers; // SOLO against soldiers instead of drones
+  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0, this.soldiers = false});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -111,7 +114,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   // weapon state
   late final int _wep = (widget.session?.weaponIndex ?? widget.startWeapon).clamp(0, weapons.length - 1);
   late final Map<String, int> _ammo = {for (final w in weapons) w.id: w.mag};
-  late final Map<String, int> _reserve = {for (final w in weapons) w.id: w.reserve};
+  // laser cells recharge without limit: no running out, no getting stuck
+  late final Map<String, int> _reserve = {for (final w in weapons) w.id: 1 << 30};
   bool _reloading = false;
   bool _firing = false;
   bool _ads = false;
@@ -145,6 +149,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   // SOLO: waves of drones
   final _drill = DroneDrill();
   ui.Image? _drone0, _drone1;
+  final _troop = SoldierDrill();
+  final List<ui.Image> _solIdle = [], _solWalk = [];
+  bool get _sol => widget.soldiers && _s == null;
+  double get _soloHp => _sol ? _troop.hp : _drill.hp;
+  set _soloHp(double v) {
+    if (_sol) {
+      _troop.hp = v;
+    } else {
+      _drill.hp = v;
+    }
+  }
+  int get _soloKilled => _sol ? _troop.killed : _drill.killed;
+  int get _soloLevel => _sol ? _troop.level : _drill.wave;
+  double get _soloBanner => _sol ? _troop.banner : _drill.waveBanner;
   double _clockT = 0;
 
   // floating damage numbers
@@ -262,35 +280,58 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _drone0 = await load('assets/fx/drone0.png');
       _drone1 = await load('assets/fx/drone1.png');
     } catch (_) {}
+    if (widget.soldiers) {
+      for (var i = 0; i < 16; i++) {
+        try {
+          _solIdle.add(await load('assets/soldier/idle/${i.toString().padLeft(2, '0')}.webp'));
+          _solWalk.add(await load('assets/soldier/walk/${i.toString().padLeft(2, '0')}.webp'));
+        } catch (_) {}
+      }
+    }
   }
 
   void _droneShot(Drone d) {
     if (!mounted) return;
     final size = MediaQuery.of(context).size;
-    final from = _drill.muzzleOf(d, size, _motion.heading, _motion.pitch) ?? Offset(size.width / 2, size.height * 0.3);
+    _enemyShot(_drill.muzzleOf(d, size, _motion.heading, _motion.pitch), d.damage);
+  }
+
+  void _soldierShot(Soldier sd) {
+    if (!mounted) return;
+    final size = MediaQuery.of(context).size;
+    _enemyShot(_troop.chestOf(sd, size, _motion.heading, _motion.pitch), sd.damage);
+  }
+
+  void _enemyShot(Offset? muzzle, double damage) {
+    final size = MediaQuery.of(context).size;
+    final from = muzzle ?? Offset(size.width / 2, size.height * 0.3);
     _beams.add(Beam(from, Offset(size.width * (0.42 + _rng.nextDouble() * 0.16), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.4));
     Sfx.instance.play('pistol', volume: .35);
-    final dmg = d.damage;
-    _drill.hp = math.max(0, _drill.hp - dmg);
+    final dmg = damage;
+    _soloHp = math.max(0, _soloHp - dmg);
     _hurtAmt = 0.45;
     _hurtT = 0;
     Buzz.hurt();
     Sfx.instance.play('hurt', volume: .8);
-    if (_drill.hp <= 0) {
+    if (_soloHp <= 0) {
       _stopFire();
       _showResults = true;
       Wallet.addCoins(_soloCoins);
     }
   }
 
-  int get _soloCoins => (_drill.killed * 5 + _drill.wave * 10 + _heads * 2).clamp(0, 400);
+  int get _soloCoins => (_soloKilled * 5 + _soloLevel * 10 + _heads * 2).clamp(0, 400);
 
   void _tick(Duration now) {
     final dt = math.min(0.05, (now - _lastTick).inMicroseconds / 1e6);
     _lastTick = now;
     _clockT += dt;
-    if (_s == null && !_paused && !_showResults && _drill.hp > 0 && _cam != null) {
-      _drill.tick(dt, _motion.heading, _motion.pitch, _droneShot);
+    if (_s == null && !_paused && !_showResults && _soloHp > 0 && _cam != null) {
+      if (_sol) {
+        _troop.tick(dt, _motion.heading, _motion.pitch, _soldierShot);
+      } else {
+        _drill.tick(dt, _motion.heading, _motion.pitch, _droneShot);
+      }
     }
     _spread = math.max(0, _spread - dt * 60);
     _shakeAmt = math.max(0, _shakeAmt - dt * 40);
@@ -329,7 +370,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (me != null) {
         final won = _s!.winner == _s!.myId || (_s!.teams && _s!.winner == me.team);
         Standings.record(name: me.name, kills: me.kills, hits: me.hits, won: won);
-        Wallet.addCoins(me.kills * 10 + me.hits * 2 + (won ? 60 : 15));
+        Wallet.addCoins(me.kills * RC.coinsPerKill + me.hits * RC.coinsPerHit + (won ? RC.coinsWin : RC.coinsPlay));
       }
     }
     if (_s != null && _s!.state == 'playing') _recorded = false;
@@ -712,16 +753,43 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final Map<Target, List<HitZone>> hitsOn = {};
     final center = MediaQuery.of(context).size.center(Offset.zero);
     final Map<Drone, int> droneDmg = {};
+    final Map<Soldier, int> solDmg = {};
+    final Set<Soldier> solHead = {};
     final scr = MediaQuery.of(context).size;
     for (var i = 0; i < w.pellets; i++) {
       final off = rnd(w.pellets > 1 ? (_ads ? w.adsSpread : w.hipSpread) : radius);
-      final dr = _s == null ? _drill.at(center + off, scr, _motion.heading, _motion.pitch) : null;
-      final a = dr == null ? _aimed(off) : null;
+      final dr = _s == null && !_sol ? _drill.at(center + off, scr, _motion.heading, _motion.pitch) : null;
+      final so = _sol ? _troop.at(center + off, scr, _motion.heading, _motion.pitch) : null;
+      if (so != null) {
+        final dmgS = (w.damage * (so.head ? w.headMult : 1.0) * (w.pellets > 1 ? 1 : 2)).round();
+        solDmg[so.s] = (solDmg[so.s] ?? 0) + dmgS;
+        if (so.head) solHead.add(so.s);
+      }
+      final a = dr == null && so == null ? _aimed(off) : null;
       if (dr != null) droneDmg[dr] = (droneDmg[dr] ?? 0) + w.damage * (w.pellets > 1 ? 1 : 2);
       if (a != null) hitsOn.putIfAbsent(a.t, () => []).add(a.zone);
       if (i < 4) {
         _beams.add(Beam(_wc.muzzle, center + off, color: Settings.laserColor, width: w.pellets > 1 ? 0.6 : (w.damage >= 50 ? 1.6 : 1.0)));
-        _impacts.add(Impact(center + off, hit: a != null || dr != null, color: Settings.laserColor));
+        _impacts.add(Impact(center + off, hit: a != null || dr != null || so != null, color: Settings.laserColor));
+      }
+    }
+    if (solDmg.isNotEmpty) {
+      _hits++;
+      for (final e in solDmg.entries) {
+        final sd = e.key;
+        final head = solHead.contains(sd);
+        if (head) _heads++;
+        sd.hp -= e.value;
+        sd.hitFlash = 1;
+        final killed = sd.hp <= 0;
+        final r = _troop.rectOf(sd, scr, _motion.heading, _motion.pitch);
+        _addDmg(e.value, head: head, kill: killed, at: (r != null ? Offset(r.center.dx, r.top + r.height * 0.2) : center) - const Offset(0, 20));
+        if (killed && sd.alive) {
+          sd.deadT = 0;
+          _troop.killed++;
+          Buzz.shot(heavy: true);
+        }
+        _hitMarker(killed, head);
       }
     }
     if (droneDmg.isNotEmpty) {
@@ -849,7 +917,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   double get _healthFrac {
     final s = _s, me = s?.me;
-    if (s == null) return (_drill.hp / 100).clamp(0.0, 1.0);
+    if (s == null) return (_soloHp / 100).clamp(0.0, 1.0);
     if (me == null) return 1;
     if (s.mode == GameMode.hp) return (me.hp / 100).clamp(0.0, 1.0);
     return (1 - me.hitsTaken / math.max(1, s.target)).clamp(0.0, 1.0);
@@ -857,7 +925,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   String get _healthLabel {
     final s = _s, me = s?.me;
-    if (s == null) return '${_drill.hp.round()}';
+    if (s == null) return '${_soloHp.round()}';
     if (me == null) return '100';
     if (s.mode == GameMode.hp) return '${me.hp.round()}';
     return '${math.max(0, s.target - me.hitsTaken)}';
@@ -869,7 +937,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     return '${(sec ~/ 60).toString().padLeft(2, '0')}:${(sec % 60).toString().padLeft(2, '0')}';
   }
 
-  bool get _outOfAmmo => (_ammo[weapon.id] ?? 0) == 0 && (_reserve[weapon.id] ?? 0) == 0;
+  bool get _outOfAmmo => false;
 
   void _addDmg(int v, {bool head = false, bool kill = false, Offset? at}) {
     final sz = MediaQuery.of(context).size;
@@ -1048,7 +1116,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 _stat(Icons.percent, '$acc%', 'דיוק'),
                 _stat(Icons.whatshot, '$_heads', 'פגיעות ראש'),
                 _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', 'זמן'),
-                _stat(Icons.flight, '${_drill.killed}', 'רחפנים הופלו · שלב ${_drill.wave}'),
+                _stat(_sol ? Icons.person : Icons.flight, '$_soloKilled', '${_sol ? 'לוחמים' : 'רחפנים'} הופלו · שלב $_soloLevel'),
                 _stat(Icons.toll, '+$_soloCoins', 'מטבעות'),
               ]),
             ),
@@ -1118,15 +1186,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             ),
           ),
 
-          if (_s == null)
+          if (_sol)
+            IgnorePointer(child: CustomPaint(size: size, painter: SoldierPainter(_troop, _motion.heading, _motion.pitch, _solIdle, _solWalk, _clockT))),
+          if (_s == null && !_sol)
             IgnorePointer(child: CustomPaint(size: size, painter: DronePainter(_drill, _motion.heading, _motion.pitch, _drone0, _drone1, _clockT))),
-          if (_s == null && _drill.waveBanner > 0)
+          if (_s == null && _soloBanner > 0)
             Align(
               alignment: const Alignment(0, -0.45),
               child: IgnorePointer(
                 child: Opacity(
-                  opacity: (_drill.waveBanner / 0.4).clamp(0.0, 1.0),
-                  child: Text('LEVEL ${_drill.wave}', style: teko(54).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 8)])),
+                  opacity: (_soloBanner / 0.4).clamp(0.0, 1.0),
+                  child: Text('LEVEL $_soloLevel', style: teko(54).copyWith(fontStyle: FontStyle.italic, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 8)])),
                 ),
               ),
             ),
@@ -1188,7 +1258,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                     border: const Border(left: BorderSide(color: kHudGreen, width: 3)),
                   ),
                   child: _s == null
-                      ? Text('LEVEL ${_drill.wave}   ·   ${_drill.killed} DOWN', textDirection: TextDirection.ltr, style: teko(16).copyWith(fontStyle: FontStyle.italic))
+                      ? Text('LEVEL $_soloLevel   ·   $_soloKilled DOWN', textDirection: TextDirection.ltr, style: teko(16).copyWith(fontStyle: FontStyle.italic))
                       : _ScoreBoard(session: _s!),
                 ),
                 for (final f in _feed.take(2))

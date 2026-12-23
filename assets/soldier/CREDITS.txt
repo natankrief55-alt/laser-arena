@@ -1,0 +1,4 @@
+Soldier: "Vanguard" character with Idle/Walk animations from Adobe Mixamo (as shipped in the three.js examples).
+Mixamo characters/animations are free for commercial games for Mixamo account holders. Before publishing,
+download "Vanguard By T. Choonyung" + Idle + Walking from mixamo.com with the publisher's own Adobe account.
+Rendered in Blender with ci/sol.py.

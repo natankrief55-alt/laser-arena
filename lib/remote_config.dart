@@ -1,0 +1,135 @@
+import 'dart:async';
+
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'match.dart';
+
+/// Everything the admin dashboard can change without a new app version:
+/// prices, rewards, ads, announcements, events, maintenance.
+class RC {
+  static final ValueNotifier<int> version = ValueNotifier(0); // bumps on every change
+
+  // store
+  static List<({int coins, double price, int bonus})> packs = const [
+    (coins: 100, price: 1.90, bonus: 0),
+    (coins: 550, price: 8.90, bonus: 0),
+    (coins: 1200, price: 17.90, bonus: 10),
+    (coins: 7000, price: 89.90, bonus: 25),
+    (coins: 15000, price: 169.90, bonus: 40),
+  ];
+  static int grenadesPrice = 450;
+  static int laserPrice = 200;
+  static int welcomeCoins = 300;
+  static int spinsPerDay = 2;
+  static double saleDiscount = 0; // 0..0.9, shown in the store
+  // rewards
+  static int coinsPerKill = 10;
+  static int coinsPerHit = 2;
+  static int coinsWin = 60;
+  static int coinsPlay = 15;
+  // ads (the ad SDK reads these once it is added)
+  static bool adsEnabled = false;
+  static int interstitialEvery = 3;
+  static int rewardedCoins = 50;
+  // messages
+  static String announcement = '';
+  static bool maintenance = false;
+  static String maintenanceText = 'המשחק בתחזוקה, נחזור בקרוב';
+  static int minBuild = 0;
+  static String eventTitle = 'SNIPER DUEL';
+  static int eventWeapon = 3;
+  static bool eventOn = true;
+
+  static StreamSubscription? _sub;
+  static bool banned = false;
+  static int pendingGrant = 0;
+
+  static T _v<T>(Map m, String k, T d) {
+    final v = m[k];
+    if (v == null) return d;
+    if (d is int && v is num) return v.toInt() as T;
+    if (d is double && v is num) return v.toDouble() as T;
+    if (d is bool && v is bool) return v as T;
+    if (d is String) return v.toString() as T;
+    return d;
+  }
+
+  static void _apply(Map m) {
+    final st = m['store'] is Map ? Map.from(m['store'] as Map) : {};
+    if (st['packs'] is List || st['packs'] is Map) {
+      final raw = st['packs'] is List ? st['packs'] as List : (st['packs'] as Map).values.toList();
+      final list = <({int coins, double price, int bonus})>[];
+      for (final e in raw) {
+        if (e is Map) list.add((coins: ((e['coins'] ?? 0) as num).toInt(), price: ((e['price'] ?? 0) as num).toDouble(), bonus: ((e['bonus'] ?? 0) as num).toInt()));
+      }
+      if (list.isNotEmpty) packs = list;
+    }
+    grenadesPrice = _v(st, 'grenadesPrice', grenadesPrice);
+    laserPrice = _v(st, 'laserPrice', laserPrice);
+    welcomeCoins = _v(st, 'welcomeCoins', welcomeCoins);
+    spinsPerDay = _v(st, 'spinsPerDay', spinsPerDay);
+    saleDiscount = _v(st, 'saleDiscount', saleDiscount);
+    final rw = m['rewards'] is Map ? Map.from(m['rewards'] as Map) : {};
+    coinsPerKill = _v(rw, 'kill', coinsPerKill);
+    coinsPerHit = _v(rw, 'hit', coinsPerHit);
+    coinsWin = _v(rw, 'win', coinsWin);
+    coinsPlay = _v(rw, 'play', coinsPlay);
+    final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
+    adsEnabled = _v(ad, 'enabled', adsEnabled);
+    interstitialEvery = _v(ad, 'interstitialEvery', interstitialEvery);
+    rewardedCoins = _v(ad, 'rewardedCoins', rewardedCoins);
+    final ms = m['app'] is Map ? Map.from(m['app'] as Map) : {};
+    announcement = _v(ms, 'announcement', '');
+    maintenance = _v(ms, 'maintenance', false);
+    maintenanceText = _v(ms, 'maintenanceText', maintenanceText);
+    minBuild = _v(ms, 'minBuild', 0);
+    final ev = m['event'] is Map ? Map.from(m['event'] as Map) : {};
+    eventOn = _v(ev, 'on', eventOn);
+    eventTitle = _v(ev, 'title', eventTitle);
+    eventWeapon = _v(ev, 'weapon', eventWeapon);
+    version.value++;
+  }
+
+  /// Connect once at start-up: live config, player record, stats, bans, gifts.
+  static Future<void> start({required String name, required int coins}) async {
+    try {
+      await Net.init();
+      _sub ??= Net.db.ref('config').onValue.listen((e) {
+        final v = e.snapshot.value;
+        if (v is Map) _apply(v);
+      }, onError: (_) {});
+      final id = Net.myId;
+      final me = Net.db.ref('users/$id');
+      final snap = await me.child('created').get();
+      if (!snap.exists) {
+        await me.update({'created': ServerValue.timestamp});
+        await Net.db.ref('stats/users').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+      }
+      await me.update({'name': name, 'lastSeen': ServerValue.timestamp, 'coins': coins, 'platform': defaultTargetPlatform.name});
+      // daily active users, counted once per device per day
+      final p = await SharedPreferences.getInstance();
+      final n = DateTime.now().toUtc();
+      final day = '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+      if (p.getString('dauDay') != day) {
+        await Net.db.ref('stats/dau/$day').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+        await p.setString('dauDay', day);
+      }
+      final b = await Net.db.ref('banned/$id').get();
+      banned = b.value == true;
+      final g = await Net.db.ref('grants/$id').get();
+      if (g.value is num && (g.value as num) > 0) {
+        pendingGrant = (g.value as num).toInt();
+        await Net.db.ref('grants/$id').remove();
+      }
+      version.value++;
+    } catch (_) {}
+  }
+
+  static Future<void> countMatch() async {
+    try {
+      await Net.db.ref('stats/matches').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+    } catch (_) {}
+  }
+}

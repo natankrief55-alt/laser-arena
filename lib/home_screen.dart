@@ -7,6 +7,7 @@ import 'game_screen.dart';
 import 'hud.dart';
 import 'loadout_screen.dart';
 import 'match.dart';
+import 'remote_config.dart';
 import 'room_screen.dart';
 import 'settings.dart';
 import 'store.dart';
@@ -39,9 +40,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    Future.wait([Loadout.load(), Wallet.load(), Settings.load()]).then((_) {
+    Future.wait([Loadout.load(), Wallet.load(), Settings.load()]).then((_) async {
       if (mounted) setState(() {});
+      final p = await SharedPreferences.getInstance();
+      await RC.start(name: p.getString('name') ?? '', coins: Wallet.coins.value);
+      if (RC.pendingGrant > 0) {
+        await Wallet.addCoins(RC.pendingGrant);
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('קיבלת ${RC.pendingGrant} מטבעות מתנה!')));
+        RC.pendingGrant = 0;
+      }
     });
+    RC.version.addListener(_rc);
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       setState(() {
@@ -50,6 +59,25 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       if (_name.isEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _settings(first: true));
     });
+  }
+
+  void _rc() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    RC.version.removeListener(_rc);
+    super.dispose();
+  }
+
+  bool _blocked({bool online = false}) {
+    String? msg;
+    if (RC.maintenance) msg = RC.maintenanceText;
+    if (online && RC.banned) msg = 'החשבון הזה הושעה ממשחקים מקוונים.';
+    if (msg == null) return false;
+    showDialog(context: context, builder: (ctx) => AlertDialog(backgroundColor: kPanel, content: Text(msg!, style: rubik(15, w: FontWeight.w400))));
+    return true;
   }
 
   Future<void> _saveProfile() async {
@@ -66,10 +94,70 @@ class _HomeScreenState extends State<HomeScreen> {
     return false;
   }
 
-  void _practice() {
-    if (_needName()) return;
+  void _soloPick() {
+    if (_needName() || _blocked()) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: kNavy,
+        shape: const RoundedRectangleBorder(),
+        child: SizedBox(
+          width: 600,
+          height: 300,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('SOLO TRAINING', style: title(32)),
+              Text('מתחילים קל: מטרה גדולה וכמעט נייחת, וכל חיסול מקשה', style: rubik(12, color: Colors.white60, w: FontWeight.w400)),
+              const SizedBox(height: 12),
+              Expanded(
+                child: Row(children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _practice(soldiers: true);
+                      },
+                      child: GlossCard(
+                        colors: const [Color(0xFF8E5A2B), Color(0xFF4A2A14)],
+                        skew: -0.06,
+                        child: Stack(children: [
+                          Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 40), child: Image.asset('assets/soldier/idle/00.webp', fit: BoxFit.contain))),
+                          Positioned(left: 0, right: 0, bottom: 8, child: Text('SOLDIERS', textAlign: TextAlign.center, style: title(26))),
+                        ]),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        _practice();
+                      },
+                      child: GlossCard(
+                        colors: const [Color(0xFFE8572C), Color(0xFF7A2214)],
+                        skew: -0.06,
+                        child: Stack(children: [
+                          Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 40), child: Image.asset('assets/fx/drone0.png', fit: BoxFit.contain))),
+                          Positioned(left: 0, right: 0, bottom: 8, child: Text('DRONES', textAlign: TextAlign.center, style: title(26))),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _practice({bool soldiers = false}) {
+    if (_needName() || _blocked()) return;
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected)))
+        .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected, soldiers: soldiers)))
         .then((_) => setState(() {}));
   }
 
@@ -96,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _create({int? weapon, GameMode? mode}) {
-    if (_needName() || _busy) return;
+    if (_needName() || _busy || _blocked(online: true)) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -120,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _join() {
-    if (_needName() || _busy) return;
+    if (_needName() || _busy || _blocked(online: true)) return;
     final codeCtl = TextEditingController();
     showDialog(
       context: context,
@@ -294,6 +382,17 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: EdgeInsets.fromLTRB(16 + pad.left, 8 + pad.top, 16 + pad.right, 10),
             child: Column(children: [
               _topBar(),
+              if (RC.announcement.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xCC1FA24F), Color(0x661FA24F), Color(0x001FA24F)])),
+                  child: Row(children: [
+                    const Icon(Icons.campaign, color: Colors.white, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(RC.announcement, maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(13))),
+                  ]),
+                ),
               const SizedBox(height: 8),
               Expanded(
                 child: AnimatedSwitcher(
@@ -450,10 +549,13 @@ class _HomeScreenState extends State<HomeScreen> {
           Expanded(
             child: _ModeCard(
               label: 'SOLO',
-              sub: 'אימון לבד מול מטרות',
+              sub: 'אימון מול לוחמים או רחפנים',
               colors: const [Color(0xFFFFB347), Color(0xFFE8572C), Color(0xFF8E2C1A)],
-              art: Image.asset('assets/fx/drone0.png', fit: BoxFit.contain),
-              onTap: _practice,
+              art: Row(children: [
+                Expanded(child: Image.asset('assets/soldier/idle/00.webp', fit: BoxFit.contain)),
+                Expanded(flex: 2, child: Image.asset('assets/fx/drone0.png', fit: BoxFit.contain)),
+              ]),
+              onTap: _soloPick,
             ),
           ),
           const SizedBox(width: 12),
@@ -487,11 +589,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ]),
       ),
-      const SizedBox(height: 12),
-      Expanded(
+      if (RC.eventOn) const SizedBox(height: 12),
+      if (RC.eventOn) Expanded(
         flex: 2,
         child: GestureDetector(
-          onTap: () => _create(weapon: 3, mode: GameMode.hp),
+          onTap: () => _create(weapon: RC.eventWeapon.clamp(0, weapons.length - 1), mode: GameMode.hp),
           child: Container(
             decoration: const BoxDecoration(
               gradient: LinearGradient(colors: [Color(0xFF6B2340), Color(0xFF8F2F45), Color(0xFF5A1E3A)]),
@@ -502,10 +604,10 @@ class _HomeScreenState extends State<HomeScreen> {
               Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Tag('LIMITED TIME'),
                 const SizedBox(height: 4),
-                Text('SNIPER DUEL', style: title(32)),
+                Text(RC.eventTitle, style: title(32)),
               ]),
               const Spacer(),
-              Image.asset(weapons[3].thumb, height: 70),
+              Image.asset(weapons[RC.eventWeapon.clamp(0, weapons.length - 1)].thumb, height: 70),
             ]),
           ),
         ),
@@ -641,13 +743,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ------------------------------------------------------------------ store
 
-  static const _packs = [
-    (100, 1.90),
-    (550, 8.90),
-    (1200, 17.90),
-    (7000, 89.90),
-    (15000, 169.90),
-  ];
+  List<(int, double)> get _packs => [for (final p in RC.packs) (p.coins, p.price)];
 
   void _buyPack(int coins, double price) {
     showDialog(
@@ -713,7 +809,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ]),
                   ),
                   Text(fmtNum(_packs[i].$1), style: title(24)),
-                  if (i >= 2) Text('+${[0, 0, 10, 25, 40][i]}% בונוס', style: rubik(10, color: kMint, w: FontWeight.w400)),
+                  if (RC.packs[i].bonus > 0) Text('+${RC.packs[i].bonus}% בונוס', style: rubik(10, color: kMint, w: FontWeight.w400)),
                   const SizedBox(height: 4),
                   SlantButton(label: '₪${_packs[i].$2.toStringAsFixed(2)}', color: kBlue, height: 30, fontSize: 16, onTap: () => _buyPack(_packs[i].$1, _packs[i].$2)),
                 ]),
@@ -730,7 +826,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(scrollDirection: Axis.horizontal, children: [
           _item('grenades', Store.grenadesPrice, 'רימונים', 'פותח רימונים בחדרים שהמארח מאפשר', Icons.blur_circular, const Color(0xFF6B7B3A)),
           for (var i = 1; i < Settings.laserColors.length; i++)
-            _item('laser$i', 200, 'לייזר ${Settings.laserNames[i]}', 'צבע אחר לקרן שלך', Icons.flash_on, Settings.laserColors[i]),
+            _item('laser$i', RC.laserPrice, 'לייזר ${Settings.laserNames[i]}', 'צבע אחר לקרן שלך', Icons.flash_on, Settings.laserColors[i]),
         ]),
       ),
       const SizedBox(height: 14),

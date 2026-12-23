@@ -1,14 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'remote_config.dart';
+
 /// L-Coins and unlocked items, stored on the device.
 class Wallet {
   static final ValueNotifier<int> coins = ValueNotifier(0);
   static final Set<String> _owned = {};
   static int spinsToday = 0;
   static String _spinDay = '';
-  static const spinsPerDay = 2;
-  static const startCoins = 300; // welcome gift
+  static int get spinsPerDay => RC.spinsPerDay;
+  static int get startCoins => RC.welcomeCoins; // welcome gift
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
