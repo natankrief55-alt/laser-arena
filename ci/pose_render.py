@@ -65,6 +65,9 @@ for side in ('r', 'l'):
         arm.pose.bones[f'arm_target.{side}'].location = Vector(h['pole'])
 bpy.context.view_layer.update()
 
+if cfg_all.get('_no_arms'):
+    body.hide_render = True
+
 # ---- materials ----
 def principled(name, color, rough, metal=0.0, sss=0.0):
     m = bpy.data.materials.new(name)

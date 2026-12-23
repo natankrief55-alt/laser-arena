@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'game_screen.dart';
 import 'hud.dart';
+import 'loadout_screen.dart';
 import 'main.dart';
 import 'match.dart';
 import 'weapons.dart';
@@ -42,7 +43,7 @@ class _RoomScreenState extends State<RoomScreen> {
       _inGame = true;
       final me = s.me;
       Navigator.of(context)
-          .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: me?.name ?? '', shirt: me?.color ?? 0, session: s)))
+          .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: me?.name ?? '', shirt: me?.color ?? 0, session: s, startWeapon: Loadout.selected)))
           .then((_) => _inGame = false);
     }
     setState(() {});

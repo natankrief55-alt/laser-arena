@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'game_screen.dart';
 import 'hud.dart';
+import 'loadout_screen.dart';
 import 'match.dart';
 import 'room_screen.dart';
 import 'main.dart';
@@ -25,6 +26,9 @@ class _LobbyScreenState extends State<LobbyScreen> {
   @override
   void initState() {
     super.initState();
+    Loadout.load().then((_) {
+      if (mounted) setState(() {});
+    });
     SharedPreferences.getInstance().then((p) {
       setState(() {
         _name.text = p.getString('name') ?? '';
@@ -46,7 +50,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
     }
     _save();
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => GameScreen(playerName: _name.text.trim(), shirt: _color),
+      builder: (_) => GameScreen(playerName: _name.text.trim(), shirt: _color, startWeapon: Loadout.selected),
     ));
   }
 
@@ -218,6 +222,26 @@ class _LobbyScreenState extends State<LobbyScreen> {
                     children: [
                       const _Logo(),
                       const Spacer(),
+                      GestureDetector(
+                        onTap: () async {
+                          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LoadoutScreen()));
+                          if (mounted) setState(() {});
+                        },
+                        child: Container(
+                          height: 46,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(color: const Color(0x88000000), border: Border.all(color: const Color(0x33FFFFFF))),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            SizedBox(width: 64, child: Image.asset(weapons[Loadout.selected].thumb, fit: BoxFit.contain)),
+                            const SizedBox(width: 8),
+                            Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('נשק', style: rubik(11, color: kHudDim, w: FontWeight.w400)),
+                              Text(weapons[Loadout.selected].code, style: teko(20, color: _kGold)),
+                            ]),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       GestureDetector(
                         onTap: _editProfile,
                         child: Container(

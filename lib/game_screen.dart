@@ -40,7 +40,8 @@ class GameScreen extends StatefulWidget {
   final String playerName;
   final int shirt;
   final MatchSession? session;
-  const GameScreen({super.key, required this.playerName, required this.shirt, this.session});
+  final int startWeapon;
+  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -67,7 +68,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _rng = math.Random();
 
   // weapon state
-  int _wep = 0;
+  late int _wep = widget.startWeapon.clamp(0, weapons.length - 1);
   late final Map<String, int> _ammo = {for (final w in weapons) w.id: w.mag};
   late final Map<String, int> _reserve = {for (final w in weapons) w.id: w.reserve};
   bool _reloading = false;
@@ -479,7 +480,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _hits++;
         final head = aim.zone == HitZone.head;
         if (head) _heads++;
-        final dmg = (w.damage * aim.zone.multiplier).round();
+        final dmg = w.damageFor(aim.zone);
         if (_s != null) {
           final victim = _pickVictim(aim.t);
           if (victim != null) {

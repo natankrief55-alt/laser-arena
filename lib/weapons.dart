@@ -41,6 +41,9 @@ class Weapon {
   final double recoilRot;
   final int recoilMs;
   final bool shotgunShell;
+  final double headMult; // headshot multiplier for this weapon
+  final double range; // 0..1, for the loadout screen
+  final String desc;
 
   const Weapon({
     required this.id,
@@ -67,35 +70,47 @@ class Weapon {
     this.boltAction = false,
     this.adsZoom = 1.6,
     this.shotgunShell = false,
+    this.headMult = 2.0,
+    this.range = 0.6,
+    this.desc = '',
   });
 
   String get sprite => 'assets/weapons/$id.png';
+  String get thumb => 'assets/weapons/thumb_$id.png';
+
+  /// Damage for a hit on [zone].
+  int damageFor(HitZone zone) => (damage * (zone == HitZone.head ? headMult : zone.multiplier)).round();
+  double get roundsPerMinute => 60000 / fireMs;
 }
 
 const weapons = <Weapon>[
   Weapon(
-    id: 'pistol', name: 'אקדח', code: 'P-17', damage: 20, fireMs: 230, mag: 15, reserve: 60, reloadMs: 1300,
-    left: 0.4766, top: 0.5069, width: 0.2055, height: 0.4931, muzzleX: 0.1535, muzzleY: 0.0944,
-    ejectPort: Offset(0.6, 0.15), flashSize: 0.035,
-    recoilKick: 0.05, recoilRot: 0.12, recoilMs: 150, adsZoom: 1.4,
+    id: 'rifle', name: 'רובה סער', code: 'M4', damage: 12, fireMs: 95, mag: 30, reserve: 150, reloadMs: 2100,
+    left: 0.5422, top: 0.5014, width: 0.1734, height: 0.4986, muzzleX: 0.0531, muzzleY: 0.1482,
+    ejectPort: Offset(0.75, 0.35), flashSize: 0.03,
+    recoilKick: 0.02, recoilRot: 0.03, recoilMs: 90, auto: true, adsZoom: 1.8,
+    headMult: 1.8, range: 0.7, desc: 'אוטומטי, מהיר ויציב. נזק קטן לכל כדור, הרבה כדורים.',
   ),
   Weapon(
-    id: 'rifle', name: 'רובה סער', code: 'M4', damage: 14, fireMs: 105, mag: 30, reserve: 120, reloadMs: 2100,
-    left: 0.0719, top: 0.4889, width: 0.6094, height: 0.5111, muzzleX: 0.6802, muzzleY: 0.1145,
-    ejectPort: Offset(0.85, 0.35), flashSize: 0.035,
-    recoilKick: 0.022, recoilRot: 0.035, recoilMs: 95, auto: true, adsZoom: 1.8,
+    id: 'pistol', name: 'אקדח', code: 'P-17', damage: 22, fireMs: 230, mag: 15, reserve: 60, reloadMs: 1300,
+    left: 0.5312, top: 0.5819, width: 0.1250, height: 0.4181, muzzleX: 0.2212, muzzleY: 0.1142,
+    ejectPort: Offset(0.7, 0.2), flashSize: 0.03,
+    recoilKick: 0.04, recoilRot: 0.1, recoilMs: 150, adsZoom: 1.4,
+    headMult: 2.0, range: 0.5, desc: 'קל ומהיר להחלפה וטעינה. נזק בינוני.',
   ),
   Weapon(
-    id: 'shotgun', name: 'שוטגן', code: 'R-870', damage: 55, fireMs: 950, mag: 6, reserve: 24, reloadMs: 2600,
-    left: 0.1211, top: 0.5042, width: 0.5461, height: 0.4958, muzzleX: 0.6631, muzzleY: 0.0301,
-    ejectPort: Offset(0.85, 0.3), flashSize: 0.055,
+    id: 'shotgun', name: 'שוטגן', code: 'R-870', damage: 60, fireMs: 950, mag: 6, reserve: 24, reloadMs: 2600,
+    left: 0.5359, top: 0.5583, width: 0.1172, height: 0.4417, muzzleX: 0.0867, muzzleY: 0.0362,
+    ejectPort: Offset(0.75, 0.3), flashSize: 0.05,
     recoilKick: 0.06, recoilRot: 0.11, recoilMs: 380, closeRange: true, adsZoom: 1.3, shotgunShell: true,
+    headMult: 2.5, range: 0.25, desc: 'קטלני מקרוב: פגיעה בראש מחסלת בירייה אחת. איטי, 6 כדורים בלבד.',
   ),
   Weapon(
-    id: 'sniper', name: 'צלף', code: 'AWR', damage: 100, fireMs: 1500, mag: 5, reserve: 20, reloadMs: 2900,
-    left: 0.1305, top: 0.5028, width: 0.525, height: 0.4972, muzzleX: 0.658, muzzleY: 0.0274,
-    ejectPort: Offset(0.85, 0.3), flashSize: 0.045,
+    id: 'sniper', name: 'צלף', code: 'AWR', damage: 85, fireMs: 1500, mag: 5, reserve: 20, reloadMs: 2900,
+    left: 0.5297, top: 0.5569, width: 0.1523, height: 0.4431, muzzleX: 0.0519, muzzleY: 0.0310,
+    ejectPort: Offset(0.75, 0.3), flashSize: 0.04,
     recoilKick: 0.05, recoilRot: 0.12, recoilMs: 480, adsZoom: 4.0, boltAction: true,
+    headMult: 2.5, range: 1.0, desc: 'טווח ארוך וזום x4. ראש = חיסול. איטי מאוד בין יריות.',
   ),
 ];
 
