@@ -10,6 +10,7 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'hud.dart';
+import 'geo.dart';
 import 'match.dart';
 import 'motion.dart';
 import 'painters.dart';
@@ -95,6 +96,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   double _hurtT = 1; // damage flash progress
   final List<({String text, DateTime at})> _feed = [];
   double _respawnPoll = 0;
+  GeoTracker? _geo;
+  double? _hitDir; // relative bearing of the last shooter, degrees
+  double _hitDirT = 1;
+  final Map<String, DateTime> _pings = {}; // enemies shown on radar after they fire
+  final DateTime _openedAt = DateTime.now();
+  bool get _countingDown => _s != null && DateTime.now().difference(_openedAt).inMilliseconds < 3200;
 
   Weapon get weapon => weapons[_wep];
 
@@ -109,6 +116,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _startCamera();
     _s?.addListener(_onSession);
     _evSub = _s?.events.listen(_onEvent);
+    if (_s != null) {
+      _geo = GeoTracker(_s!.meRef)..start();
+      for (final d in const [0, 1000, 2000]) {
+        Future.delayed(Duration(milliseconds: d), () => mounted ? Sfx.instance.play('empty', volume: .9) : null);
+      }
+      Future.delayed(const Duration(milliseconds: 3000), () => mounted ? Sfx.instance.play('kill') : null);
+    }
   }
 
   void _onSession() {
@@ -120,8 +134,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   void _onEvent(MatchEvent e) {
     final s = _s!;
+    if (e.from != s.myId) _pings[e.from] = DateTime.now();
     if (e.to == s.myId) {
       _hurtT = 0;
+      final shooter = s.players[e.from], mine = _geo?.last;
+      if (shooter != null && shooter.hasLoc && mine != null) {
+        final b = Geo.bearing(mine.latitude, mine.longitude, shooter.lat!, shooter.lng!);
+        _hitDir = Geo.angleDiff(b, _motion.heading);
+        _hitDirT = 0;
+      }
       Sfx.instance.play('hurt', volume: .8);
       HapticFeedback.heavyImpact();
       _say(e.kill ? 'חוסלת ע"י ${_nameOf(e.from)}' : 'נפגעת ע"י ${_nameOf(e.from)}', kHudRed);
@@ -139,6 +160,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _autoTimer?.cancel();
     _bannerTimer?.cancel();
     _evSub?.cancel();
+    _geo?.stop();
     _s?.removeListener(_onSession);
     _motion.dispose();
     _stopCamera();
@@ -170,6 +192,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         : Offset.zero;
     if (_hitT < 1) _hitT = math.min(1, _hitT + dt / 0.3);
     if (_hurtT < 1) _hurtT = math.min(1, _hurtT + dt / 0.6);
+    if (_hitDirT < 1) _hitDirT = math.min(1, _hitDirT + dt / 1.6);
     _feed.removeWhere((f) => DateTime.now().difference(f.at).inSeconds > 5);
     _respawnPoll += dt;
     if (_respawnPoll > 0.5) {
@@ -339,15 +362,45 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     return chroma + (sa - sb).abs() / 6;
   }
 
-  /// Which enemy was hit: the only one, or the one whose shirt colour matches best.
-  String? _pickVictim(Target t) {
+  /// Which enemy was hit. Uses where the phones are (GPS + compass) when
+  /// available, then shirt colour to break ties. Returns null with a reason
+  /// when nobody plausible is in the aim direction.
+  ({String? id, String? reason}) _pickVictim(Target t) {
     final s = _s!;
     final me = s.me;
-    final enemies = s.players.values.where((p) => p.id != s.myId && p.alive && !(s.teams && me != null && p.team == me.team)).toList();
-    if (enemies.isEmpty) return null;
-    if (enemies.length == 1 || t.shirt == null) return enemies.first.id;
-    enemies.sort((a, b) => _colorDist(t.shirt!, shirtColors[a.color].color).compareTo(_colorDist(t.shirt!, shirtColors[b.color].color)));
-    return enemies.first.id;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var enemies = s.players.values.where((p) => p.id != s.myId && p.alive && !(s.teams && me != null && p.team == me.team)).toList();
+    if (enemies.isEmpty) return (id: null, reason: 'אין יריבים חיים');
+
+    final mine = _geo?.last;
+    final located = enemies.where((p) => p.hasLoc && (now - p.locTs).abs() < 8000).toList();
+    final Map<String, double> angleScore = {};
+    if (mine != null && located.isNotEmpty && _motion.hasCompass) {
+      final inSight = <PlayerState>[];
+      for (final p in located) {
+        final d = Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!);
+        final err = mine.accuracy + (p.acc ?? 10) + 2;
+        final diff = Geo.angleDiff(Geo.bearing(mine.latitude, mine.longitude, p.lat!, p.lng!), _motion.heading).abs();
+        // allowed cone: GPS uncertainty seen from this distance + compass error
+        final cone = d <= err ? 180.0 : (math.atan(err / d) * 180 / math.pi + 25).clamp(25.0, 90.0);
+        if (diff <= cone) {
+          inSight.add(p);
+          angleScore[p.id] = diff / cone;
+        }
+      }
+      // enemies without a fresh location can't be ruled out
+      final unknown = enemies.where((p) => !located.contains(p)).toList();
+      if (inSight.isEmpty && unknown.isEmpty) return (id: null, reason: 'אין יריב בכיוון הזה');
+      enemies = [...inSight, ...unknown];
+    }
+    if (enemies.length == 1) return (id: enemies.first.id, reason: null);
+    double score(PlayerState p) {
+      final a = angleScore[p.id] ?? 0.5;
+      final c = t.shirt == null ? 0.5 : (_colorDist(t.shirt!, shirtColors[p.color].color) / 400).clamp(0.0, 1.0);
+      return a * 0.6 + c * 0.4;
+    }
+    enemies.sort((x, y) => score(x).compareTo(score(y)));
+    return (id: enemies.first.id, reason: null);
   }
 
   InputImage? _toInputImage(CameraImage img) {
@@ -474,7 +527,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final w = weapon;
     final now = DateTime.now();
     if (_reloading || now.difference(_lastShot).inMilliseconds < w.fireMs) return;
-    if (_s != null && (_s!.state != 'playing' || _s!.me?.alive == false)) return;
+    if (_s != null && (_s!.state != 'playing' || _s!.me?.alive == false || _countingDown)) return;
     if ((_ammo[w.id] ?? 0) <= 0) {
       Sfx.instance.play('empty', volume: .7);
       _reload();
@@ -507,8 +560,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         if (head) _heads++;
         final dmg = w.damageFor(aim.zone);
         if (_s != null) {
-          final victim = _pickVictim(aim.t);
-          if (victim != null) {
+          final pick = _pickVictim(aim.t);
+          final victim = pick.id;
+          if (victim == null) {
+            _say(pick.reason ?? '', kHudDim);
+          } else {
             _hitMarker(false);
             _say('${aim.zone.label}  $dmg  ${_nameOf(victim)}', head ? kHudRed : kHudWhite);
             _s!.hit(to: victim, zone: aim.zone, damage: dmg, weapon: w.code).then((kill) {
@@ -742,6 +798,41 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             child: HudButton(size: 46, onTap: _nextWeapon, child: const Icon(Icons.swap_horiz, color: kHudWhite, size: 22)),
           ),
 
+          if (_s != null && _s!.mode == GameMode.hp && (_s!.me?.hp ?? 100) < 35 && _s!.me?.alive != false)
+            IgnorePointer(
+              child: Opacity(
+                opacity: 0.35 + 0.25 * math.sin(DateTime.now().millisecondsSinceEpoch / 180),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(radius: 1.0, colors: [Color(0x00FF0000), Color(0x99B00000)], stops: [0.55, 1]),
+                  ),
+                ),
+              ),
+            ),
+          if (_hitDirT < 1 && _hitDir != null)
+            IgnorePointer(child: CustomPaint(size: size, painter: _HitDirPainter(_hitDir!, 1 - _hitDirT))),
+          if (_countingDown)
+            IgnorePointer(
+              child: Container(
+                color: const Color(0x66000000),
+                alignment: Alignment.center,
+                child: Text(
+                  '${math.max(1, 3 - DateTime.now().difference(_openedAt).inMilliseconds ~/ 1000)}',
+                  style: teko(140, color: kHudGold),
+                ),
+              ),
+            ),
+          if (_s != null)
+            Positioned(
+              top: 54 + pad.top,
+              left: 12 + pad.left,
+              child: IgnorePointer(
+                child: CustomPaint(
+                  size: const Size(112, 112),
+                  painter: _RadarPainter(session: _s!, me: _geo?.last, heading: _motion.heading, pings: _pings, gpsStatus: _geo?.status ?? ''),
+                ),
+              ),
+            ),
           if (_hurtT < 1)
             IgnorePointer(
               child: DecoratedBox(
@@ -929,4 +1020,83 @@ class _EndOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Red arc around the crosshair pointing to where the last shot came from.
+class _HitDirPainter extends CustomPainter {
+  final double rel; // degrees, 0 = straight ahead
+  final double strength;
+  _HitDirPainter(this.rel, this.strength);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.height * 0.28;
+    final a = (rel - 90) * math.pi / 180;
+    final p = Paint()
+      ..color = kHudRed.withValues(alpha: strength.clamp(0.0, 1.0))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(Rect.fromCircle(center: c, radius: r), a - 0.35, 0.7, false, p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _HitDirPainter old) => true;
+}
+
+/// Heading-up radar: teammates always, enemies briefly after they fire.
+class _RadarPainter extends CustomPainter {
+  final MatchSession session;
+  final dynamic me; // Position?
+  final double heading;
+  final Map<String, DateTime> pings;
+  final String gpsStatus;
+  static const range = 60.0; // metres to the edge
+  _RadarPainter({required this.session, required this.me, required this.heading, required this.pings, required this.gpsStatus});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2;
+    canvas.drawCircle(c, r, Paint()..color = const Color(0x77000000));
+    final ring = Paint()
+      ..color = const Color(0x33FFFFFF)
+      ..style = PaintingStyle.stroke;
+    canvas.drawCircle(c, r, ring..strokeWidth = 1.5);
+    canvas.drawCircle(c, r / 2, ring..strokeWidth = 1);
+    // view cone
+    final cone = Path()
+      ..moveTo(c.dx, c.dy)
+      ..arcTo(Rect.fromCircle(center: c, radius: r), -math.pi / 2 - 0.55, 1.1, false)
+      ..close();
+    canvas.drawPath(cone, Paint()..color = const Color(0x22FFFFFF));
+    canvas.drawCircle(c, 4, Paint()..color = kHudGold);
+    if (me == null) {
+      final tp = TextPainter(
+        text: TextSpan(text: gpsStatus.isEmpty ? 'GPS…' : gpsStatus, style: rubik(10, color: kHudDim, w: FontWeight.w400)),
+        textDirection: TextDirection.rtl,
+      )..layout(maxWidth: size.width);
+      tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy + 10));
+      return;
+    }
+    final mine = session.me;
+    final now = DateTime.now();
+    for (final p in session.players.values) {
+      if (p.id == session.myId || !p.hasLoc) continue;
+      final mate = session.teams && mine != null && p.team == mine.team;
+      final ping = pings[p.id];
+      final visible = mate || (ping != null && now.difference(ping).inMilliseconds < 3000);
+      if (!visible) continue;
+      final d = Geo.distance(me.latitude, me.longitude, p.lat!, p.lng!);
+      final b = Geo.angleDiff(Geo.bearing(me.latitude, me.longitude, p.lat!, p.lng!), heading) * math.pi / 180;
+      final rr = math.min(d / range, 1.0) * (r - 6);
+      final pos = c + Offset(math.sin(b) * rr, -math.cos(b) * rr);
+      canvas.drawCircle(pos, 5, Paint()..color = mate ? const Color(0xFF3D8BFF) : kHudRed);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RadarPainter old) => true;
 }

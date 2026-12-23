@@ -55,6 +55,8 @@ class PlayerState {
   final int hits, kills, deaths, hitsTaken;
   final bool alive, online;
   final int respawnAt;
+  final double? lat, lng, acc;
+  final int locTs;
 
   PlayerState({
     required this.id,
@@ -69,7 +71,13 @@ class PlayerState {
     required this.alive,
     required this.online,
     required this.respawnAt,
+    this.lat,
+    this.lng,
+    this.acc,
+    this.locTs = 0,
   });
+
+  bool get hasLoc => lat != null && lng != null;
 
   factory PlayerState.fromMap(String id, Map m) => PlayerState(
         id: id,
@@ -84,6 +92,10 @@ class PlayerState {
         alive: m['alive'] != false,
         online: m['online'] != false,
         respawnAt: ((m['respawnAt'] ?? 0) as num).toInt(),
+        lat: m['loc'] is Map ? ((m['loc'] as Map)['lat'] as num?)?.toDouble() : null,
+        lng: m['loc'] is Map ? ((m['loc'] as Map)['lng'] as num?)?.toDouble() : null,
+        acc: m['loc'] is Map ? ((m['loc'] as Map)['acc'] as num?)?.toDouble() : null,
+        locTs: m['loc'] is Map ? (((m['loc'] as Map)['ts'] ?? 0) as num).toInt() : 0,
       );
 
   /// The number that wins the game in the current mode.
@@ -119,6 +131,7 @@ class MatchSession extends ChangeNotifier {
 
   String get myId => Net.myId;
   bool get isHost => hostId == myId;
+  DatabaseReference get meRef => room.child('players/$myId');
   PlayerState? get me => players[myId];
 
   static Map<String, Object?> _freshPlayer(String name, int color, String team) => {
