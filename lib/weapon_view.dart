@@ -139,7 +139,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     return LayoutBuilder(builder: (context, box) {
       final sw = box.maxWidth, sh = box.maxHeight;
       // the renders are 16:9; fit that frame to the screen width, bottom-aligned
-      final fw = math.max(sw, sh * 16 / 9);
+      final fw = math.min(sw, sh * 16 / 9) * 0.98; // keep the gun modest and centred
       final fh = fw * 9 / 16;
       final frameTop = sh - fh;
       final gx = (fw - sw) / 2;

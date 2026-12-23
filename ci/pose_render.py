@@ -85,6 +85,18 @@ def principled(name, color, rough, metal=0.0, sss=0.0):
 
 glove = principled('glove', (0.025, 0.025, 0.028, 1), 0.62)
 sleeve = principled('sleeve', tuple(cfg_all['_sleeve']) + (1,), 0.85)
+if cfg_all.get('_skin'):
+    skin = principled('skin', tuple(cfg_all['_skin']) + (1,), 0.5)
+    b = skin.node_tree.nodes['Principled BSDF']
+    try:
+        b.inputs['Subsurface Weight'].default_value = 0.25
+        b.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
+        b.inputs['Subsurface Scale'].default_value = 0.08
+    except Exception:
+        pass
+    glove = skin
+    if cfg_all.get('_bare_arms'):
+        sleeve = skin
 body.data.materials.clear()
 body.data.materials.append(sleeve)
 body.data.materials.append(glove)
@@ -184,8 +196,8 @@ def area(name, loc, energy, color, size_):
     o.rotation_euler = (tgt - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
 
 
-area('key', (4, 0, 6), 900, (1.0, 0.95, 0.88), 4)
-area('rim', (-3, 9, 3), 500, (0.8, 0.88, 1.0), 3)
+area('key', (4, 0, 6), 500, (1.0, 0.95, 0.88), 4)
+area('rim', (-3, 9, 3), 350, (0.8, 0.88, 1.0), 3)
 area('fill', (-4, -1, 0), 120, (0.9, 0.95, 1.0), 5)
 
 sc.render.engine = 'CYCLES'
