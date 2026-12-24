@@ -65,6 +65,7 @@ tr:hover td{background:#ffffff05}
     <div class="item on" data-p="ov">📊 סקירה</div>
     <div class="item" data-p="store">💰 חנות ומחירים</div>
     <div class="item" data-p="combat">🎯 קרב</div>
+    <div class="item" data-p="gear">🎒 ציוד ונשקים</div>
     <div class="item" data-p="rewards">🎁 תגמולים</div>
     <div class="item" data-p="ads">📺 פרסומות</div>
     <div class="item" data-p="msg">📣 הודעות ואירועים</div>
@@ -133,6 +134,33 @@ tr:hover td{background:#ffffff05}
           <label>זמן בין פגיעות שנספרות באותו שחקן (אלפיות שנייה)</label><input type="number" step="100" id="c-hitGapMs"></div>
       </div>
       <p class="muted">השינוי נכנס לתוקף מיד. כמות החיים המלאה מתחלפת במשחק הבא.</p>
+    </section>
+
+    <!-- gear -->
+    <section id="p-gear" class="hide">
+      <div class="top"><h1>ציוד, נשקי חתימה ותקרת מטבעות</h1><button id="save-gear" class="ok">שמירה ופרסום</button></div>
+      <div class="card"><h2>פריטי ציוד</h2><div style="overflow-x:auto"><table id="g-table"></table></div>
+        <div class="row" style="margin-top:12px">
+          <div><label>פריטים לשחקן בכל חיים (0 = בלי הגבלה)</label><input type="number" id="g-perLife"></div>
+          <div><label>הנחה בחבילת 5 (%)</label><input type="number" id="g-off5"></div>
+          <div><label>הנחה בחבילת 10 (%)</label><input type="number" id="g-off10"></div></div></div>
+      <div class="grid2" style="margin-top:14px">
+        <div class="card"><h2>נשקי חתימה (מטבעות)</h2><div class="row">
+          <div><label>Phoenix (רובה)</label><input type="number" id="n-phoenix"></div>
+          <div><label>Storm (צלף)</label><input type="number" id="n-storm"></div>
+          <div><label>Void (אקדח)</label><input type="number" id="n-void"></div></div><div class="row">
+          <div><label>שדרוג לרמה 2</label><input type="number" id="n-up2"></div>
+          <div><label>לרמה 3</label><input type="number" id="n-up3"></div>
+          <div><label>לרמה 4</label><input type="number" id="n-up4"></div>
+          <div><label>לרמה 5</label><input type="number" id="n-up5"></div></div></div>
+        <div class="card"><h2>מטבעות חינם ומבצעים</h2><div class="row">
+          <div><label>תקרה לשבוע (0 = בלי)</label><input type="number" id="e-weekly"></div>
+          <div><label>תקרה לעונה (0 = בלי)</label><input type="number" id="e-season"></div>
+          <div><label>מספר עונה (להעלות ב-1 = תקרה חדשה לכולם)</label><input type="number" id="e-seasonId"></div></div><div class="row">
+          <div><label>הנחת מבצע השבוע (%)</label><input type="number" id="e-dealOff"></div>
+          <div><label>מחיר חבילת פתיחה</label><input type="number" id="e-starterPrice"></div></div>
+          <p class="note" id="e-note" style="margin-top:12px"></p></div>
+      </div>
     </section>
 
     <!-- rewards -->
@@ -267,10 +295,15 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
 });
 
 const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
+const GEAR = { smoke: 'רימון עשן', frag: 'רימון רסס', flash: 'רימון הלם', emp: 'פולס EMP', shield: 'לוח מגן', medkit: 'ערכת עזרה', drone: 'רחפן תקיפה', radar: 'סורק אויבים' };
+const POWER = { shield: 'סופג (% מהחיים)', medkit: 'מחזירה (% מהחיים)', drone: 'נזק לירייה (% מהחיים)' };
 let config = {};
 const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
   rewards: { kill: 10, hit: 2, win: 60, play: 15, xpKill: 40, xpHit: 4, xpWin: 150, xpPlay: 60 },
+  gear: { perLife: 4, off5: .1, off10: .2, smoke: { price: 30, secs: 7 }, frag: { price: 25 }, flash: { price: 30, secs: 3.5 }, emp: { price: 40, secs: 5 }, shield: { price: 35, power: .3 }, medkit: { price: 25, power: .4 }, drone: { price: 60, secs: 14, power: .03 }, radar: { price: 25, secs: 8 } },
+  guns: { phoenix: 1800, storm: 2000, void: 1400, up2: 150, up3: 250, up4: 350, up5: 500 },
+  economy: { weekly: 250, season: 2000, seasonId: 1, dealOff: .35, starterPrice: 90 },
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
@@ -293,6 +326,11 @@ function fillForms() {
   for (const k of XP) $('r-' + k).value = r[k];
   for (const k in DEF.combat) $('c-' + k).value = PCT.includes(k) ? Math.round(config.combat[k] * 1000) / 10 : config.combat[k];
   combatNote();
+  $('g-table').innerHTML = '<tr><th>פריט</th><th>מחיר (מטבעות)</th><th>שניות</th><th>עוצמה</th></tr>' + Object.keys(GEAR).map((g) => '<tr><td>' + GEAR[g] + '</td>' + ['price', 'secs', 'power'].map((k) => k in DEF.gear[g] ? '<td><input type="number" step="any" id="g-' + g + '-' + k + '" value="' + (k === 'power' ? Math.round(config.gear[g][k] * 1000) / 10 : config.gear[g][k]) + '">' + (k === 'power' ? '<small class="muted">' + POWER[g] + '</small>' : '') + '</td>' : '<td class="muted">' + (g === 'frag' && k === 'power' ? 'בעמוד קרב' : '—') + '</td>').join('') + '</tr>').join('');
+  $('g-perLife').value = config.gear.perLife; for (const k of ['off5', 'off10']) $('g-' + k).value = Math.round(config.gear[k] * 100);
+  for (const k in DEF.guns) $('n-' + k).value = config.guns[k];
+  for (const k in DEF.economy) $('e-' + k).value = k === 'dealOff' ? Math.round(config.economy[k] * 100) : config.economy[k];
+  econNote();
   const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
@@ -316,6 +354,22 @@ function combatNote() {
   const mags = (z) => (1 / (c.magPower * z / best)).toFixed(1);
   $('c-note').textContent = c.magPower >= 1 ? 'שימו לב: אפשר להפיל שחקן במחסנית אחת בראש.' : 'כדי להפיל שחקן צריך ' + mags(c.head) + ' מחסניות בראש, ' + mags(c.body) + ' בגוף או ' + mags(c.legs) + ' ברגליים, אם כל הכדורים פוגעים.';
 }
+function readGear() {
+  const g = { perLife: num('g-perLife'), off5: num('g-off5') / 100, off10: num('g-off10') / 100 };
+  for (const x in GEAR) { g[x] = {}; for (const k in DEF.gear[x]) g[x][k] = k === 'power' ? num('g-' + x + '-power') / 100 : num('g-' + x + '-' + k); }
+  return g;
+}
+function econNote() {
+  // what the season's free coins are worth, by the 1,000-2,000 coin pack
+  const p = config.store.packs.find((x) => x.coins >= 1000) || config.store.packs[0], one = p.price / p.coins;
+  $('e-note').textContent = 'תקרת העונה שווה בערך ₪' + (num('e-season') * one).toFixed(0) + ' (לפי חבילת ' + p.coins + '), והשבועית ₪' + (num('e-weekly') * one).toFixed(1) + '. Phoenix עולה בערך ₪' + (num('n-phoenix') * one).toFixed(0) + '.';
+}
+document.querySelectorAll('#p-gear input').forEach((i) => i.addEventListener('input', econNote));
+$('save-gear').onclick = async () => {
+  const g = readGear(), n = Object.fromEntries(Object.keys(DEF.guns).map((k) => [k, num('n-' + k)])), e = Object.fromEntries(Object.keys(DEF.economy).map((k) => [k, k === 'dealOff' ? num('e-dealOff') / 100 : num('e-' + k)]));
+  if (Object.keys(GEAR).some((x) => !(g[x].price > 0)) || Object.values(n).some((v) => !(v > 0)) || !(e.starterPrice > 0)) return toast('כל המחירים חייבים להיות גדולים מאפס', true);
+  await save('gear', g); await save('guns', n); await save('economy', e);
+};
 document.querySelectorAll('#p-combat input').forEach((i) => i.oninput = combatNote);
 $('save-combat').onclick = () => {
   const c = readCombat();

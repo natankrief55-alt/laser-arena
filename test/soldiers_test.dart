@@ -147,7 +147,7 @@ void main() {
       if (p.shot(precise: true)) more++;
     }
     expect(more, 1);
-    expect(p.total, 50);
+    expect(p.given * PrecisionStreak.coins, 50);
   });
 
   test('waves go on, bosses every fifth, never two men behind one cover', () {

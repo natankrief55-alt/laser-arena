@@ -106,7 +106,9 @@ class SoldierDrill {
   int _toSpawn = 0, _ids = 0;
   bool _bossDue = false;
   double _spawnIn = 0, _nextWaveIn = 1.2;
-  double? _front; // the direction the player faced at the start
+  final _middle = Front(); // follows the player's turns
+  double? get _front => _middle.yaw;
+  int _coverIds = 0;
 
   bool get bossWave => wave > 0 && wave % 5 == 0;
   static int countFor(int w) => math.min(12, 2 + (w * .7).floor());
@@ -123,7 +125,8 @@ class SoldierDrill {
   static int coversFor(int w) => math.min(spots.length, 2 + w);
 
   void tick(double dt, WorldView view, void Function(Soldier s, bool hit) onShot, {void Function(Soldier s)? onStep}) {
-    _front ??= view.yaw;
+    if (_middle.follow(view, dt)) _come(view);
+    if (_middle.alone(view, dt, [for (final s in soldiers) if (s.alive) s.cover.yaw])) _gather(view);
     waveBanner = math.max(0, waveBanner - dt);
     for (final c in covers) {
       c.age += dt;
@@ -157,11 +160,63 @@ class SoldierDrill {
     _nextWaveIn = 2.4;
     // the line moves back with every wave
     covers.clear();
-    while (covers.length < math.min(_spots.length, coversFor(wave))) {
-      final (a, near) = _spots[covers.length];
+    _setCovers();
+  }
+
+  /// Fills up the covers around the middle, clear of those already there.
+  void _setCovers() {
+    final want = math.min(_spots.length, coversFor(wave));
+    for (final (a, near) in _spots) {
+      if (covers.length >= want) return;
+      if (covers.any((c) => angleDiff(c.yaw, a + _front!).abs() < 9)) continue;
       final r = (a + _front!) * math.pi / 180, d = near * reachFor(wave, small);
-      covers.add(Cover(covers.length, _kinds[covers.length % 3], math.sin(r) * d, math.cos(r) * d));
+      covers.add(Cover(_coverIds, _kinds[_coverIds % 3], math.sin(r) * d, math.cos(r) * d));
+      _coverIds++;
     }
+  }
+
+  /// The player turned away: new covers stand there, and the soldiers left
+  /// behind run in from the edge of the view, on the side they were on.
+  void _come(WorldView view) {
+    if (wave == 0) return;
+    covers.removeWhere((c) => angleDiff(c.yaw, _front!).abs() > 41);
+    _setCovers();
+    final left = soldiers.where((s) => s.alive && !covers.contains(s.cover)).toList()..sort((a, b) => (b.boss ? 1 : 0) - (a.boss ? 1 : 0));
+    for (final s in left) {
+      final free = covers.where((c) => c.takenBy == null).toList();
+      if (free.isEmpty) {
+        // no room for him now: he joins again later in the wave
+        soldiers.remove(s);
+        _toSpawn++;
+        continue;
+      }
+      final way = angleDiff(s.yaw, _front!) >= 0 ? 1.0 : -1.0;
+      double off(Cover c) => angleDiff(c.yaw, _front!) * way;
+      free.sort((a, b) => off(b).compareTo(off(a)));
+      _runIn(s, free.first, view, way);
+    }
+  }
+
+  /// Nobody is near where the player looks: one of them changes sides.
+  void _gather(WorldView view) {
+    double off(Cover c) => angleDiff(c.yaw, view.yaw).abs();
+    final free = covers.where((c) => c.takenBy == null && off(c) <= nextWithin).toList()..sort((a, b) => off(a).compareTo(off(b)));
+    if (free.isEmpty) return;
+    final s = soldiers.firstWhere((s) => s.alive);
+    s.cover.takenBy = null;
+    _runIn(s, free.first, view, angleDiff(s.yaw, view.yaw) >= 0 ? 1.0 : -1.0);
+  }
+
+  /// Runs to [c] from just outside the view, on side [way] of it.
+  void _runIn(Soldier s, Cover c, WorldView view, double way) {
+    final edge = math.atan(view.size.width / 2 / view.focal) * 180 / math.pi + 5;
+    final r = (view.yaw + way * math.max(edge, angleDiff(c.yaw, view.yaw) * way + 10)) * math.pi / 180, far = c.dist + (small ? .5 : 2.5);
+    c.takenBy = s.id;
+    s.cover = c;
+    s.side = 0;
+    s.x = math.sin(r) * far;
+    s.z = math.cos(r) * far;
+    _go(s, Act.run);
   }
 
   bool _spawn(double looking) {

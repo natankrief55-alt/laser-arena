@@ -17,7 +17,7 @@ class Sfx {
 
   /// Reload sounds must land exactly on the animation, so each one keeps its
   /// own player with the file already loaded.
-  static const _timed = ['pistol_out', 'pistol_in', 'pistol_rack', 'rifle_out', 'rifle_in', 'rifle_bolt', 'sniper_out', 'sniper_in', 'bolt_open', 'bolt_close', 'shell_in', 'shotgun_pump', 'ui_tap', 'enemy_laser', 'drone_charge', 'drone_zap', 'drone_down', 'coin_get', 'wave_start', 'boot', 'cover_hit'];
+  static const _timed = ['pistol_out', 'pistol_in', 'pistol_rack', 'rifle_out', 'rifle_in', 'rifle_bolt', 'sniper_out', 'sniper_in', 'bolt_open', 'bolt_close', 'shell_in', 'shotgun_pump', 'ui_tap', 'enemy_laser', 'drone_charge', 'drone_zap', 'drone_down', 'coin_get', 'wave_start', 'boot', 'cover_hit', 'gear_shield', 'gear_medkit', 'sig_phoenix', 'sig_storm', 'sig_void', 'kill_phoenix', 'kill_storm', 'kill_void'];
   final Map<String, AudioPlayer> _loaded = {};
 
   static const _guns = {'pistol', 'rifle', 'shotgun', 'sniper'};

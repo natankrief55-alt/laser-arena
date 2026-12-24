@@ -1,12 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'gear.dart';
 import 'remote_config.dart';
+import 'signature.dart';
 
 /// L-Coins and unlocked items, stored on the device.
 class Wallet {
   static final ValueNotifier<int> coins = ValueNotifier(0);
   static final Set<String> _owned = {};
+  static final Map<String, int> _stock = {}, _level = {};
+  static int _week = -1, _weekGot = 0, _season = 0, _seasonGot = 0; // coins given for playing
   static int spinsToday = 0;
   static String _spinDay = '';
   static int get spinsPerDay => RC.spinsPerDay;
@@ -21,6 +27,25 @@ class Wallet {
       ..addAll(p.getStringList('owned') ?? const [])
       ..add('laser0');
     _spinDay = p.getString('spinDay') ?? '';
+    Map<String, int> ints(String k) {
+      try {
+        return {for (final e in (jsonDecode(p.getString(k) ?? '{}') as Map).entries) '${e.key}': (e.value as num).toInt()};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    _stock
+      ..clear()
+      ..addAll(ints('stock'));
+    _level
+      ..clear()
+      ..addAll(ints('levels'));
+    final e = ints('earned');
+    _week = e['week'] ?? -1;
+    _weekGot = e['weekGot'] ?? 0;
+    _season = e['season'] ?? 0;
+    _seasonGot = e['seasonGot'] ?? 0;
     spinsToday = _spinDay == _today ? (p.getInt('spins') ?? 0) : 0;
   }
 
@@ -35,6 +60,9 @@ class Wallet {
     final p = await SharedPreferences.getInstance();
     await p.setInt('coins', coins.value);
     await p.setStringList('owned', _owned.toList());
+    await p.setString('stock', jsonEncode(_stock));
+    await p.setString('levels', jsonEncode(_level));
+    await p.setString('earned', jsonEncode({'week': _week, 'weekGot': _weekGot, 'season': _season, 'seasonGot': _seasonGot}));
     await p.setString('spinDay', _spinDay);
     await p.setInt('spins', spinsToday);
   }
@@ -43,6 +71,77 @@ class Wallet {
     if (n <= 0) return;
     coins.value += n;
     await _save();
+  }
+
+  static void _turnWeek() {
+    final w = Economy.week(DateTime.now());
+    if (w != _week) {
+      _week = w;
+      _weekGot = 0;
+    }
+    if (Economy.seasonId != _season) {
+      _season = Economy.seasonId;
+      _seasonGot = 0;
+    }
+  }
+
+  /// Coins earned by playing this week, under the weekly limit.
+  static int get weekGot {
+    _turnWeek();
+    return _weekGot;
+  }
+
+  /// Coins for playing: scarce on purpose. Returns how many were paid.
+  static int earn(int n) {
+    _turnWeek();
+    final got = Economy.pay(n, thisWeek: _weekGot, thisSeason: _seasonGot);
+    if (got <= 0) return 0;
+    _weekGot += got;
+    _seasonGot += got;
+    addCoins(got);
+    return got;
+  }
+
+  /// A prize that is always paid in full, but still counts toward the week.
+  static Future<void> gift(int n) async {
+    _turnWeek();
+    _weekGot += n;
+    _seasonGot += n;
+    await addCoins(n);
+  }
+
+  // ---- tactical items
+
+  static int stock(Gear g) => _stock[g.name] ?? 0;
+
+  static Future<bool> buyGear(Map<Gear, int> what, int price, {String? once}) async {
+    if (coins.value < price || (once != null && owns(once))) return false;
+    coins.value -= price;
+    what.forEach((g, n) => _stock[g.name] = stock(g) + n);
+    if (once != null) _owned.add(once);
+    await _save();
+    return true;
+  }
+
+  static bool take(Gear g) {
+    if (stock(g) <= 0) return false;
+    _stock[g.name] = stock(g) - 1;
+    _save();
+    return true;
+  }
+
+  // ---- rare guns
+
+  static int level(Signature s) => owns(s.id) ? (_level[s.id] ?? 1).clamp(1, Signature.maxLevel) : 0;
+  static int? upgradePrice(Signature s) => level(s) == 0 || level(s) >= Signature.maxLevel ? null : Signature.upgrades[level(s) - 1];
+
+  static Future<bool> upgrade(Signature s) async {
+    final p = upgradePrice(s);
+    if (p == null || coins.value < p) return false;
+    coins.value -= p;
+    _level[s.id] = level(s) + 1;
+    await _save();
+    return true;
   }
 
   /// Spend coins on an item. Returns false if there aren't enough.

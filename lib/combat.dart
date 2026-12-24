@@ -58,7 +58,7 @@ class Combat {
   /// Damage of one round (or pellet). [near]: 0 far away .. 1 face to face.
   static double damage(Weapon w, HitZone z, {double near = 0, int? full}) {
     final best = [head, body, arms, legs].reduce(math.max);
-    return (full ?? hp) * magPower / (w.mag * w.pellets * best) * zone(z, near: near);
+    return (full ?? hp) * magPower / ((w.baseMag ?? w.mag) * w.pellets * best) * zone(z, near: near);
   }
 
   /// How close someone is, from his shoulders' part of the picture's height.

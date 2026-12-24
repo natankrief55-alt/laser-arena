@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:laser_arena/store_screen.dart';
 import 'package:laser_arena/home_screen.dart';
 import 'package:laser_arena/i18n.dart';
 import 'package:laser_arena/ui.dart';
@@ -41,7 +42,7 @@ void main() {
       // the tab bar still works, and so does the way back
       await tester.tap(find.text(t('store')).first);
       await settle();
-      expect(find.text('L-COINS'), findsOneWidget);
+      expect(find.byType(StoreTab), findsOneWidget);
       await tester.tap(find.byIcon(Icons.chevron_left));
       await settle();
       expect(find.text(t('play')), findsOneWidget);

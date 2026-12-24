@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'focus_mode.dart';
 import 'game_screen.dart';
+import 'gear.dart';
 import 'bgm.dart';
 import 'hud.dart';
 import 'i18n.dart';
@@ -15,7 +16,8 @@ import 'progress.dart';
 import 'remote_config.dart';
 import 'room_screen.dart';
 import 'settings.dart';
-import 'store.dart';
+import 'signature.dart';
+import 'store_screen.dart';
 import 'ui.dart';
 import 'wallet.dart';
 import 'weapons.dart';
@@ -164,8 +166,8 @@ class _HomeScreenState extends State<HomeScreen> {
   void _practice({bool soldiers = false}) {
     if (_needName() || _blocked()) return;
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected, soldiers: soldiers)))
-        .then((_) => setState(() {}));
+        .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected, soldiers: soldiers, trial: _trial)))
+        .then((_) => setState(() => _trial = null));
   }
 
   Future<void> _run(Future<MatchSession?> Function() f, String failMsg) async {
@@ -720,7 +722,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _blasters() {
     final i = Loadout.selected;
-    final w = weapons[i];
+    final w = Loadout.gun(i), worn = Loadout.wornOn(i);
     final maxBody = weapons.map((x) => x.damageFor(HitZone.body) * x.pellets).reduce(math.max);
     final maxRpm = weapons.map((x) => x.roundsPerMinute).reduce(math.max);
     final maxMag = weapons.map((x) => x.mag).reduce(math.max);
@@ -763,6 +765,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Tap(
               onTap: () async {
                 await Loadout.save(j);
+                await Loadout.wear(j, null);
                 setState(() {});
               },
               child: Container(
@@ -770,7 +773,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 margin: const EdgeInsets.only(left: 10),
                 child: GlossCard(
                   colors: [_rarityColor[j], Color.lerp(_rarityColor[j], Colors.black, 0.45)!],
-                  selected: j == i,
+                  selected: j == i && worn == null,
                   child: Stack(children: [
                     Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 18), child: Image.asset(weapons[j].thumb, fit: BoxFit.contain))),
                     Positioned(
@@ -787,6 +790,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+          for (final s in Signature.all)
+            Tap(
+              onTap: () async {
+                if (!Wallet.owns(s.id)) {
+                  _shelf = StoreSection.guns;
+                  return _go(3);
+                }
+                await Loadout.wear(s.weaponIndex, s);
+                await Loadout.save(s.weaponIndex);
+                setState(() {});
+              },
+              child: Container(
+                width: 150,
+                margin: const EdgeInsets.only(left: 10),
+                child: GlossCard(
+                  colors: [s.color, kNavyDark],
+                  selected: worn == s,
+                  child: Stack(children: [
+                    Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 18), child: Image.asset(s.at(1).thumb, fit: BoxFit.contain))),
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 2,
+                      child: Row(textDirection: TextDirection.ltr, children: [
+                        Text(s.code, style: title(16, color: Color.lerp(s.color, Colors.white, .4)!)),
+                        const Spacer(),
+                        Wallet.owns(s.id) ? Text(t('level_n', [Wallet.level(s)]), style: teko(11 * Lang.k, w: FontWeight.w500)) : const Icon(Icons.lock, size: 13, color: Colors.white54),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
         ]),
       ),
     ]);
@@ -794,148 +830,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ------------------------------------------------------------------ store
 
-  List<(int, double)> get _packs => [for (final p in RC.packs) (p.coins, p.price)];
+  Weapon? _trial;
+  StoreSection _shelf = StoreSection.deals;
 
-  void _buyPack(int coins, double price) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kPanel,
-        shape: const RoundedRectangleBorder(),
-        title: Text('${fmtNum(coins)} L-COINS', style: title(28)),
-        content: Text(
-          t('buy_info', ['₪${price.toStringAsFixed(2)}']),
-          style: rubik(14, w: FontWeight.w400),
-        ),
-        actions: [TextButton(onPressed: () {
-          Tap.click();
-          Navigator.of(ctx).pop();
-        }, child: Text(t('got_it')))],
-      ),
-    );
-  }
-
-  Future<void> _buyItem(String id, int price, String name) async {
-    if (Wallet.owns(id)) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: kPanel,
-        shape: const RoundedRectangleBorder(),
-        title: Text(name, style: rubik(20)),
-        content: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(t('buy_for'), style: rubik(15, w: FontWeight.w400)),
-          const CoinIcon(size: 18),
-          Text(' ${fmtNum(price)}?', style: rubik(15)),
-        ]),
-        actions: [
-          TextButton(onPressed: () {
-            Tap.click();
-            Navigator.of(ctx).pop(false);
-          }, child: Text(t('cancel'))),
-          FilledButton(onPressed: () {
-            Tap.click();
-            Navigator.of(ctx).pop(true);
-          }, child: Text(t('buy'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    final done = await Wallet.buy(id, price);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done ? t('unlocked', [name]) : t('no_coins'))));
-    setState(() {});
-  }
-
-  Widget _store() {
-    return ListView(children: [
-      Text('L-COINS', style: teko(14, color: Colors.white60, w: FontWeight.w500).copyWith(letterSpacing: 2)),
-      const SizedBox(height: 6),
-      SizedBox(
-        height: 150,
-        child: Row(children: [
-          for (var i = 0; i < _packs.length; i++)
-            Expanded(
-              child: Container(
-                margin: const EdgeInsets.only(left: 10),
-                child: GlossCard(
-                colors: const [Color(0xFFB08A4A), Color(0xFF15254D)],
-                padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
-                child: Column(children: [
-                  Expanded(
-                    child: Stack(alignment: Alignment.center, children: [
-                      for (var k = math.min(i, 3); k >= 0; k--) Transform.translate(offset: Offset(k * 6.0, -k * 4.0), child: CoinIcon(size: 34.0 + i * 5)),
-                    ]),
-                  ),
-                  Text(fmtNum(_packs[i].$1), style: title(24)),
-                  if (RC.packs[i].bonus > 0) Text(t('bonus', [RC.packs[i].bonus]), style: rubik(10, color: kMint, w: FontWeight.w400)),
-                  const SizedBox(height: 4),
-                  SlantButton(label: '₪${_packs[i].$2.toStringAsFixed(2)}', color: kBlue, height: 30, fontSize: 16, onTap: () => _buyPack(_packs[i].$1, _packs[i].$2)),
-                ]),
-              ),
-              ),
-            ),
-        ]),
-      ),
-      const SizedBox(height: 14),
-      Text(t('upgrades'), style: teko(14 * Lang.k, color: Colors.white60, w: FontWeight.w500).copyWith(letterSpacing: 2)),
-      const SizedBox(height: 6),
-      SizedBox(
-        height: 134,
-        child: ListView(scrollDirection: Axis.horizontal, children: [
-          _item('grenades', Store.grenadesPrice, t('grenades'), t('grenades_desc'), Icons.blur_circular, const Color(0xFF6B7B3A)),
-          for (var i = 1; i < Settings.laserColors.length; i++)
-            _item('laser$i', RC.laserPrice, t('laser_item', [Settings.laserNames[i]]), t('laser_desc'), Icons.flash_on, Settings.laserColors[i]),
-        ]),
-      ),
-      const SizedBox(height: 14),
-      Tap(
-        onTap: _spin,
-        child: Container(
-          height: 90,
-          decoration: BoxDecoration(color: kPanel, border: Border.all(color: kMint.withValues(alpha: 0.4))),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(children: [
-            const Icon(Icons.casino_outlined, color: kMint, size: 40),
-            const SizedBox(width: 12),
-            Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(t('daily_spin'), style: title(28 * Lang.k)),
-              Text(Wallet.canSpin ? t('spin_waiting') : t('tomorrow'), style: rubik(12, color: Colors.white60, w: FontWeight.w400)),
-            ]),
-            const Spacer(),
-            Tag(t('free'), color: kGo),
-          ]),
-        ),
-      ),
-    ]);
-  }
-
-  Widget _item(String id, int price, String name, String desc, IconData icon, Color color) {
-    final owned = Wallet.owns(id);
-    return Tap(
-      onTap: () => _buyItem(id, price, name),
-      child: Container(
-        width: 190,
-        margin: const EdgeInsets.only(left: 8),
-        decoration: BoxDecoration(color: kPanel, border: Border(bottom: BorderSide(color: color, width: 3))),
-        padding: const EdgeInsets.all(10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(icon, color: color, size: 30),
-            const Spacer(),
-            if (owned) const Icon(Icons.check_circle, color: kMint, size: 20),
-          ]),
-          const SizedBox(height: 4),
-          Text(name, style: rubik(15)),
-          Text(desc, maxLines: 2, overflow: TextOverflow.ellipsis, style: rubik(11, color: Colors.white54, w: FontWeight.w400)),
-          const Spacer(),
-          owned
-              ? Text(t('owned'), style: rubik(12, color: kMint))
-              : Row(children: [const CoinIcon(size: 16), const SizedBox(width: 4), Text(fmtNum(price), style: title(18))]),
-        ]),
-      ),
-    );
-  }
+  Widget _store() => StoreTab(
+        key: ValueKey(_shelf),
+        start: _shelf,
+        onSpin: _spin,
+        onTry: (w) {
+          _trial = w;
+          _soloPick();
+        },
+      );
 
   // ------------------------------------------------------------------ daily spin
 
@@ -1122,14 +1028,14 @@ class _SpinDialog extends StatefulWidget {
 
 class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderStateMixin {
   static const _prizes = <(String, int, String?)>[
+    ('5', 5, null),
     ('20', 20, null),
-    ('50', 50, null),
-    ('100', 100, null),
-    ('30', 30, null),
+    ('', 0, 'frag'),
+    ('10', 10, null),
     ('', 0, 'laser'),
-    ('250', 250, null),
     ('40', 40, null),
-    ('75', 75, null),
+    ('', 0, 'smoke'),
+    ('', 0, 'medkit'),
   ];
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3600));
   double _from = 0, _to = 0;
@@ -1145,7 +1051,7 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
     if (_c.isAnimating || !Wallet.canSpin) return;
     final rng = math.Random();
     // weighted: big prizes are rarer
-    const weights = [24, 18, 10, 22, 6, 3, 20, 12];
+    const weights = [24, 18, 12, 22, 2, 5, 9, 9];
     var roll = rng.nextInt(weights.reduce((a, b) => a + b));
     var idx = 0;
     while (roll >= weights[idx]) {
@@ -1162,15 +1068,19 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
     if (p.$3 == 'laser') {
       final locked = [for (var i = 1; i < Settings.laserColors.length; i++) if (!Wallet.owns('laser$i')) i];
       if (locked.isEmpty) {
-        await Wallet.addCoins(150);
-        _result = t('coins_won', [150]);
+        await Wallet.gift(40);
+        _result = t('coins_won', [40]);
       } else {
         final i = locked[rng.nextInt(locked.length)];
         await Wallet.grant('laser$i');
         _result = t('unlocked', [t('laser_item', [Settings.laserNames[i]])]);
       }
+    } else if (p.$3 != null) {
+      final g = Gear.values.byName(p.$3!);
+      await Wallet.buyGear({g: 1}, 0);
+      _result = t('bought', [g.title]);
     } else {
-      await Wallet.addCoins(p.$2);
+      await Wallet.gift(p.$2);
       _result = t('coins_won', [p.$2]);
     }
     if (mounted) setState(() {});
@@ -1208,7 +1118,7 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
                 builder: (_, __) {
                   final a = _from + (_to - _from) * Curves.easeOutQuart.transform(_c.value);
                   return Stack(alignment: Alignment.center, children: [
-                    Transform.rotate(angle: a, child: CustomPaint(size: const Size(272, 272), painter: _WheelPainter(_prizes.map((e) => e.$1.isEmpty ? t('laser') : e.$1).toList()))),
+                    Transform.rotate(angle: a, child: CustomPaint(size: const Size(272, 272), painter: _WheelPainter(_prizes.map((e) => e.$3 == null ? e.$1 : (e.$3 == 'laser' ? t('laser') : t('gear_${e.$3}'))).toList()))),
                     const Positioned(top: 0, child: Icon(Icons.arrow_drop_down, size: 44, color: Colors.white)),
                     Container(width: 46, height: 46, decoration: const BoxDecoration(shape: BoxShape.circle, color: kBlue)),
                   ]);

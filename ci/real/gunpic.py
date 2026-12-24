@@ -1,7 +1,9 @@
 import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from kit import *
-name, out, w, n = sys.argv[sys.argv.index('--') + 1:]; w, n = int(w), int(n)
+A = sys.argv[sys.argv.index("--") + 1:]; name, out, w, n = A[:4]; w, n = int(w), int(n); sk = A[4] if len(A) > 4 else ""
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
 parts = {'rifle': m4, 'shotgun': s870, 'sniper': bolt, 'pistol': pistol, 'akm': akm}[name](); g = group(parts); bpy.context.view_layer.update()
+if sk:
+    from skin import skin; skin({m for o in parts.values() for m in o.data.materials if m}, sk)
 P = [o.matrix_world @ V(c) for o in parts.values() for c in o.bound_box]; mn = V([min(p[i] for p in P) for i in range(3)]); mx = V([max(p[i] for p in P) for i in range(3)]); c, d = (mn + mx) / 2, mx - mn; L = d.x
 for o in parts.values(): o.data.transform(M.Translation(-c))
 g.rotation_euler = (rad(4), rad(5), rad(-14)); k = L

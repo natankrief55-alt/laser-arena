@@ -2,15 +2,49 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'hud.dart';
+import 'signature.dart';
+import 'wallet.dart';
 import 'weapons.dart';
 
 /// The weapon the player starts each game with.
 class Loadout {
   static int selected = 0;
+  static final Map<String, String> _worn = {}; // gun -> its rare version
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     selected = (p.getInt('weapon') ?? 0).clamp(0, weapons.length - 1);
+    _worn.clear();
+    for (final id in p.getStringList('worn') ?? const <String>[]) {
+      final s = Signature.byId(id);
+      if (s != null) _worn[s.base] = id;
+    }
+  }
+
+  /// The rare version in use for gun number [i], if it is owned.
+  static Signature? wornOn(int i) {
+    final s = Signature.byId(_worn[weapons[i].id]);
+    return s != null && Wallet.owns(s.id) ? s : null;
+  }
+
+  static List<String> get worn => [
+        for (var i = 0; i < weapons.length; i++)
+          if (wornOn(i) case final s?) s.id,
+      ];
+
+  /// Gun number [i] the way this player holds it.
+  static Weapon gun(int i) {
+    final s = wornOn(i);
+    return s == null ? weapons[i] : s.at(Wallet.level(s));
+  }
+
+  static Future<void> wear(int i, Signature? s) async {
+    if (s == null) {
+      _worn.remove(weapons[i].id);
+    } else {
+      _worn[weapons[i].id] = s.id;
+    }
+    await (await SharedPreferences.getInstance()).setStringList('worn', _worn.values.toList());
   }
 
   static Future<void> save(int i) async {

@@ -28,6 +28,7 @@ class Drone {
   int burstLeft = 0;
   double flash = 0, hitFlash = 0, stagger = 0, age = 0, deadT = -1;
   bool warned = false; // its charge-up sound has started
+  bool coming = false; // flying round to where the player turned
   double nose = 0; // which way it faces, degrees off the player
 
   Drone({
@@ -73,10 +74,11 @@ class DroneDrill {
   /// Small room: they appear and stay closer, in front of the real walls.
   final bool small;
 
-  /// Degrees to each side of the starting direction they ever go: the player
-  /// has to move the phone, not spin around.
+  /// Degrees to each side of the fight's middle they ever go: the player has
+  /// to move the phone, not spin around. The middle follows the player's turns.
   static const reach = 34.0;
-  double? _front;
+  final _middle = Front();
+  double? get _front => _middle.yaw;
 
   final List<Drone> drones = [];
   int wave = 0, killed = 0;
@@ -94,7 +96,8 @@ class DroneDrill {
 
   void tick(double dt, WorldView view, void Function(Drone d) onShot) {
     _t += dt;
-    _front ??= view.yaw;
+    if (_middle.follow(view, dt)) _come();
+    if (_middle.alone(view, dt, [for (final d in drones) if (d.alive) d.coming ? d.toYaw : d.yaw])) _gather(view);
     waveBanner = math.max(0, waveBanner - dt);
     final alive = drones.where((d) => d.alive).length;
 
@@ -117,14 +120,16 @@ class DroneDrill {
       }
     }
 
+    final look = _front! + angleDiff(view.yaw, _front!);
     for (final d in drones) {
       d.age += dt;
       if (!d.alive) {
         d.deadT += dt;
         continue;
       }
-      _move(d, dt);
-      _attack(d, dt, onShot);
+      _move(d, dt, look);
+      // nobody shoots the player in the back
+      if (!d.coming && angleDiff(d.yaw, view.yaw).abs() < 60) _attack(d, dt, onShot);
     }
     drones.removeWhere((d) => !d.alive && d.deadT > 1.3);
   }
@@ -182,14 +187,45 @@ class DroneDrill {
     ));
   }
 
-  void _move(Drone d, double dt) {
+  /// The player turned away: everyone alive flies round to the new middle, the
+  /// short way, and holds fire until it is there.
+  void _come() {
+    for (final d in drones) {
+      if (!d.alive) continue;
+      final off = angleDiff(d.yaw, _front!);
+      d.yaw = _front! + off;
+      if (off.abs() <= reach) {
+        d.toYaw = d.yaw;
+        continue;
+      }
+      d.coming = true;
+      d.toYaw = _front! + off.sign * (6 + _rng.nextDouble() * 20);
+      d.toDist = math.max(d.dist, d.minDist);
+      d.moveIn = 6;
+      d.charge = -1;
+      d.fireIn = 1.2 + _rng.nextDouble();
+    }
+  }
+
+  /// Nobody is near where the player looks: they fly over, within [reach].
+  void _gather(WorldView view) {
+    final look = _front! + angleDiff(view.yaw, _front!);
+    for (final d in drones) {
+      if (!d.alive) continue;
+      d.toYaw = (look + (_rng.nextDouble() * 2 - 1) * 20).clamp(_front! - reach, _front! + reach);
+      d.moveIn = 3;
+    }
+  }
+
+  void _move(Drone d, double dt, double look) {
     d.moveIn -= dt;
     if (d.moveIn <= 0) {
       d.moveIn = (1.4 + _rng.nextDouble() * 2) / d.agility;
       // sideways steps are metres, so close drones cross the view faster
       final step = (_rng.nextDouble() * 2 - 1) * 3.2 * d.agility;
       d.toYaw = d.yaw + step / d.dist * 57.3;
-      d.toYaw = d.toYaw.clamp(_front! - reach, _front! + reach);
+      // stays around where the player looks, as far as the fight reaches
+      d.toYaw = d.toYaw.clamp(look - 26, look + 26).clamp(_front! - reach, _front! + reach);
       d.toElev = (d.elev + (_rng.nextDouble() * 2 - 1) * 9).clamp(-4.0, 27.0);
       d.toDist = math.max(d.minDist, d.dist * (.74 + _rng.nextDouble() * .2));
     }
@@ -197,6 +233,13 @@ class DroneDrill {
     d.vYaw += ((d.toYaw - d.yaw) * k - d.vYaw * c) * dt;
     d.vElev += ((d.toElev - d.elev) * k - d.vElev * c) * dt;
     d.vDist += ((d.toDist - d.dist) * k * .4 - d.vDist * c) * dt;
+    if (d.coming) {
+      d.vYaw = d.vYaw.clamp(-80.0, 80.0);
+      if ((d.toYaw - d.yaw).abs() < 6) {
+        d.coming = false;
+        d.moveIn = .6;
+      }
+    }
     d.yaw += d.vYaw * dt;
     d.elev += d.vElev * dt;
     d.dist = math.max(2.0, d.dist + d.vDist * dt);
@@ -395,11 +438,13 @@ class DronePainter extends CustomPainter {
       ..filterQuality = FilterQuality.medium
       ..colorFilter = light?.filter(.5)
       ..color = Color.fromRGBO(255, 255, 255, fade);
-    if (smear.distance > 1.2) {
+    // blurring something that fills the screen costs frames and is hardly seen
+    if (smear.distance > 1.8 && p.width < view.size.width * .24) {
       paint.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
     }
     canvas.drawImageRect(img, src, dst, paint);
-    if (d.kind == DroneKind.boss) {
+    // one tint at a time: the boss fills much of the screen
+    if (d.kind == DroneKind.boss && d.hitFlash <= .55) {
       canvas.drawImageRect(img, src, dst, Paint()
         ..filterQuality = FilterQuality.medium
         ..colorFilter = const ColorFilter.mode(Color(0x40B01010), BlendMode.srcATop));
@@ -431,7 +476,8 @@ class DronePainter extends CustomPainter {
   void _arcs(Canvas canvas, DronePlace p, double a, int seed) {
     final rng = math.Random(seed * 131 + (t * 24).floor());
     final path = Path();
-    for (var i = 0; i < 6; i++) {
+    final near = p.width > 260; // close up fewer, simpler arcs look the same
+    for (var i = 0; i < (near ? 4 : 6); i++) {
       var q = p.toScreen(Offset(.5 + (rng.nextDouble() - .5) * .3, .5 + (rng.nextDouble() - .5) * .2));
       final dir = rng.nextDouble() * math.pi * 2;
       path.moveTo(q.dx, q.dy);
@@ -442,12 +488,18 @@ class DronePainter extends CustomPainter {
       }
     }
     final w = math.max(1.0, p.width * .006);
+    if (!near) canvas.drawPath(path, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 6
+      ..strokeJoin = StrokeJoin.round
+      ..blendMode = BlendMode.plus
+      ..color = Color.fromRGBO(60, 160, 255, a * .16));
     canvas.drawPath(path, Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 3.5
+      ..strokeWidth = w * 3
+      ..strokeJoin = StrokeJoin.round
       ..blendMode = BlendMode.plus
-      ..color = Color.fromRGBO(60, 160, 255, a * .45)
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 2));
+      ..color = Color.fromRGBO(60, 160, 255, a * .4));
     canvas.drawPath(path, Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = w
@@ -498,9 +550,12 @@ class DronePainter extends CustomPainter {
       final k = 1 - t * 2, r = p.width * (.15 + .75 * (1 - k * k));
       canvas.drawCircle(p.center, r, Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = p.width * .07 * k + 1
-        ..color = Color.fromRGBO(255, 150, 80, .55 * k)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, p.width * .02 + 1));
+        ..strokeWidth = p.width * .09 * k + 1
+        ..color = Color.fromRGBO(255, 150, 80, .22 * k));
+      canvas.drawCircle(p.center, r, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = p.width * .045 * k + 1
+        ..color = Color.fromRGBO(255, 150, 80, .38 * k));
       canvas.drawCircle(p.center, r, Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5

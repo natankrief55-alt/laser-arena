@@ -41,6 +41,8 @@ def load_real(w):
         for n in m.node_tree.nodes:
             if n.type == 'BEVEL': n.inputs['Radius'].default_value *= S
             if n.type == 'BUMP': n.inputs['Distance'].default_value *= S
+    if os.environ.get('SKIN'):
+        from skin import skin; skin({m for o in (g, mag) if o for m in o.data.materials if m}, os.environ['SKIN'])
     bpy.context.view_layer.update(); return g, mag, T
 def metres(o, T, world):  # textures are laid out in metres: scale the object, not the mesh
     o.data.transform(T.inverted()); o.matrix_world = world @ T

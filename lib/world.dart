@@ -162,6 +162,55 @@ class WorldView {
   double pixels(double metres, double distance) => focal * metres / distance;
 }
 
+/// The middle of a SOLO fight. It stays put while the player looks around the
+/// enemies, and moves only after a turn well past all of them: they come to
+/// where the player faces, and never make anybody turn.
+class Front {
+  /// Further from the middle than any enemy stands, so following one with the
+  /// phone never moves the fight.
+  static const beyond = 44.0;
+  static const settle = .45; // seconds of facing the new way
+
+  /// Everyone alive further than this from where the player looks, for
+  /// [patience] seconds: they come nearer to that, but the middle stays, so
+  /// the fight never creeps around the player by itself.
+  static const lost = 32.0, patience = 2.0;
+
+  double? yaw;
+  double? _last;
+  double _speed = 0, _away = 0, _alone = 0;
+
+  /// True when the player faced away from all [enemies] (their directions)
+  /// for a while. Call after [follow].
+  bool alone(WorldView view, double dt, Iterable<double> enemies) {
+    final far = enemies.isNotEmpty && view.elev.abs() < 55 && enemies.every((e) => angleDiff(e, view.yaw).abs() > lost);
+    _alone = far ? _alone + dt : 0;
+    if (_alone < patience) return false;
+    _alone = 0;
+    return true;
+  }
+
+  /// True at the moment the fight moves.
+  bool follow(WorldView view, double dt) {
+    final look = view.yaw, y = yaw ??= look;
+    if (dt <= 0) return false;
+    final now = angleDiff(look, _last ?? look).abs() / dt;
+    _last = look;
+    _speed += (now - _speed) * math.min(1, dt * 8);
+    final off = angleDiff(look, y);
+    // straight up or down there is no telling which way the player faces
+    if (off.abs() < beyond || view.elev.abs() > 55) {
+      _away = 0;
+      return false;
+    }
+    if (_speed < 45) _away += dt;
+    if (_away < settle) return false;
+    _away = 0;
+    yaw = y + off;
+    return true;
+  }
+}
+
 double angleDiff(double a, double b) {
   final d = (a - b) % 360;
   return d > 180 ? d - 360 : d;

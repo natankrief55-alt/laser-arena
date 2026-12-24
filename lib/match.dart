@@ -9,8 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'combat.dart';
 import 'firebase_config.dart';
+import 'gear.dart';
 import 'i18n.dart';
+import 'loadout_screen.dart';
 import 'remote_config.dart';
+import 'signature.dart';
 import 'weapons.dart';
 
 /// Connection to Firebase + this device's player id.
@@ -66,7 +69,8 @@ class PlayerState {
   final String name;
   final int color;
   final String team;
-  final double hp;
+  final double hp, shield;
+  final List<String> worn; // rare guns they carry
   final int hits, kills, deaths, hitsTaken;
   final bool alive, online;
   final int respawnAt;
@@ -96,7 +100,12 @@ class PlayerState {
     this.shots = 0,
     this.landed = 0,
     this.heads = 0,
+    this.shield = 0,
+    this.worn = const [],
   });
+
+  /// Their rare version of gun number [i], if they have one.
+  Signature? rare(int i) => worn.map(Signature.byId).where((s) => s != null && s.weaponIndex == i).firstOrNull;
 
   int? get accuracy => shots == 0 ? null : (landed * 100 / shots).round().clamp(0, 100);
 
@@ -109,6 +118,8 @@ class PlayerState {
         team: m['team'] == 'B' ? 'B' : 'A',
         hp: ((m['hp'] ?? Combat.hp) as num).toDouble(),
         again: m['again'] == true,
+        shield: ((m['shield'] ?? 0) as num).toDouble(),
+        worn: '${m['worn'] ?? ''}'.split(',').where((x) => x.isNotEmpty).toList(),
         shots: ((m['shots'] ?? 0) as num).toInt(),
         landed: ((m['landed'] ?? 0) as num).toInt(),
         heads: ((m['heads'] ?? 0) as num).toInt(),
@@ -131,9 +142,13 @@ class PlayerState {
 
 class MatchEvent {
   final String from, to, zone, weapon;
-  final int dmg;
+  final int dmg, beam; // [beam]: the shooter's laser colour
+  final double secs;
   final bool kill;
-  MatchEvent(this.from, this.to, this.zone, this.weapon, this.dmg, this.kill);
+  MatchEvent(this.from, this.to, this.zone, this.weapon, this.dmg, this.kill, {this.beam = 0, this.secs = 0});
+
+  /// An item that landed on someone, not a shot.
+  Gear? get gear => zone == 'fx' ? Gear.values.where((g) => 'FX_${g.name.toUpperCase()}' == weapon).firstOrNull : null;
 }
 
 /// One room: lobby, live game state and the hit protocol.
@@ -176,6 +191,7 @@ class MatchSession extends ChangeNotifier {
         'alive': true,
         'online': true,
         'respawnAt': 0,
+        'worn': Loadout.worn.join(','),
       };
 
   static Future<MatchSession> create({
@@ -224,7 +240,7 @@ class MatchSession extends ChangeNotifier {
     final b = ps.length - a;
     final existing = ps[Net.myId];
     if (existing is Map) {
-      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true});
+      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true, 'worn': Loadout.worn.join(',')});
     } else {
       await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
     }
@@ -271,6 +287,8 @@ class MatchSession extends ChangeNotifier {
         (v['w'] ?? '').toString(),
         ((v['dmg'] ?? 0) as num).toInt(),
         v['kill'] == true,
+        beam: ((v['c'] ?? 0) as num).toInt(),
+        secs: ((v['secs'] ?? 0) as num).toDouble(),
       ));
     });
   }
@@ -318,7 +336,7 @@ class MatchSession extends ChangeNotifier {
     final upd = <String, Object?>{'state': 'playing', 'maxHp': Combat.hp, 'winner': null, 'events': null, 'startedAt': ServerValue.timestamp};
     for (final id in players.keys) {
       upd['players/$id/hp'] = Combat.hp;
-      for (final k in const ['again', 'shots', 'landed', 'heads']) {
+      for (final k in const ['again', 'shots', 'landed', 'heads', 'shield']) {
         upd['players/$id/$k'] = null;
       }
       upd['players/$id/hits'] = 0;
@@ -334,7 +352,7 @@ class MatchSession extends ChangeNotifier {
   Future<void> backToLobby() => room.update({'state': 'lobby', 'winner': null});
 
   /// Shooter-side hit, or several gathered within a moment. Returns true if it killed the target.
-  Future<bool> hit({required String to, required HitZone zone, required double damage, required String weapon, int hits = 1}) async {
+  Future<bool> hit({required String to, required HitZone zone, required double damage, required String weapon, int hits = 1, int beam = 0}) async {
     final mine = me, t = players[to];
     if (state != 'playing' || mine == null || t == null || !mine.alive || !t.alive || to == myId) return false;
     if (teams && mine.team == t.team) return false;
@@ -346,7 +364,10 @@ class MatchSession extends ChangeNotifier {
         if (m['alive'] == false) return Transaction.abort();
         final since = DateTime.now().millisecondsSinceEpoch - ((m['respawnAt'] ?? 0) as num).toInt();
         if (since >= 0 && since < 2000) return Transaction.abort(); // just respawned: protected
-        var hp = ((m['hp'] ?? maxHp) as num).toDouble() - damage;
+        // a plate takes the hit first
+        final plate = ((m['shield'] ?? 0) as num).toDouble(), stopped = math.min(plate, damage);
+        if (plate > 0) m['shield'] = plate - stopped;
+        var hp = ((m['hp'] ?? maxHp) as num).toDouble() - (damage - stopped);
         m['hitsTaken'] = ((m['hitsTaken'] ?? 0) as num).toInt() + hits;
         if (hp < .5) {
           hp = 0;
@@ -374,12 +395,23 @@ class MatchSession extends ChangeNotifier {
       'zone': zone.name,
       'dmg': damage.round(),
       'w': weapon,
+      if (beam > 0) 'c': beam,
       'kill': kill,
       'ts': ServerValue.timestamp,
     });
     if (kill || mode == GameMode.hits) await _checkWin();
     return kill;
   }
+
+  /// Smoke, flash or pulse landed on [to]: their phone shows it.
+  Future<void> affect(String to, Gear g) async {
+    final p = players[to];
+    if (state != 'playing' || p == null || !p.alive || to == myId) return;
+    if (teams && me?.team == p.team) return;
+    await room.child('events').push().set({'from': myId, 'to': to, 'zone': 'fx', 'dmg': 0, 'w': 'FX_${g.name.toUpperCase()}', 'secs': g.rule.secs, 'kill': false, 'ts': ServerValue.timestamp});
+  }
+
+  Future<void> plate(double amount) => meRef.child('shield').set(amount);
 
   Future<void> _checkWin() async {
     final snap = await room.child('players').get();
@@ -405,8 +437,8 @@ class MatchSession extends ChangeNotifier {
   }
 
   /// Out of the fight for a while: recover some health.
-  Future<void> heal(double amount) async {
-    final top = maxHp * Combat.healUpTo;
+  Future<void> heal(double amount, {double? upTo}) async {
+    final top = upTo ?? maxHp * Combat.healUpTo;
     await meRef.child('hp').runTransaction((v) {
       final hp = (v is num ? v : 0).toDouble();
       return hp <= 0 || hp >= top ? Transaction.abort() : Transaction.success(math.min(top, hp + amount));
@@ -418,7 +450,7 @@ class MatchSession extends ChangeNotifier {
     final m = me;
     if (m == null || m.alive || state != 'playing') return;
     if (DateTime.now().millisecondsSinceEpoch >= m.respawnAt) {
-      await room.child('players/$myId').update({'hp': maxHp, 'alive': true});
+      await room.child('players/$myId').update({'hp': maxHp, 'alive': true, 'shield': null});
     }
   }
 

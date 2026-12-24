@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'gear.dart';
 import 'hud.dart';
+import 'tactics.dart';
 import 'world.dart';
 
 /// Rough camera field of view in landscape, used to pin world directions
@@ -28,11 +30,13 @@ class Grenade {
   final int seed;
   final Throw? path; // SOLO: its way through the room
   final bool air; // bursts on arrival, up in the air
+  final Gear kind;
   bool exploded = false;
-  Grenade({required this.bearing, required this.elev, required this.dist, required this.seed, this.path, this.air = false}) : thrownAt = DateTime.now();
+  Grenade({required this.bearing, required this.elev, required this.dist, required this.seed, this.path, this.air = false, this.kind = Gear.frag}) : thrownAt = DateTime.now();
 
   // the pin is out while aiming; it goes off about 2.4 s after letting go
-  static const pinMs = 0, boomMs = 1700;
+  static const pinMs = 0;
+  int get boomMs => kind == Gear.smoke ? 3800 : (kind == Gear.frag ? 1700 : 1000);
   int get flightMs => air ? 2000 : 1000;
   int get fuseMs => air ? 1 : 1400;
 
@@ -94,6 +98,7 @@ class GrenadePainter extends CustomPainter {
         }
         return;
       case GrenadePhase.boom:
+        if (g.kind != Gear.frag) return paintBurst(canvas, size, g.kind, land, size.height * .30 * scale, g.boomT, g.seed);
         ExplosionPainter(g.boomT, land, size.height * 0.42 * scale, g.seed).paint(canvas, size);
         return;
     }
@@ -103,6 +108,20 @@ class GrenadePainter extends CustomPainter {
     canvas.save();
     canvas.translate(c.dx, c.dy);
     canvas.rotate(rot);
+    if (g.kind != Gear.frag) {
+      // a canister: smoke is green with a pale band, flash black, pulse glows blue
+      final can = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: r * 1.15, height: r * 2.3), Radius.circular(r * .16));
+      final (dark, mid) = switch (g.kind) {
+        Gear.smoke => (const Color(0xFF23280F), const Color(0xFF7D8A5A)),
+        Gear.flash => (const Color(0xFF08090B), const Color(0xFF50555C)),
+        _ => (const Color(0xFF0B3C74), const Color(0xFFA8DCFF)),
+      };
+      canvas.drawRRect(can, Paint()..shader = LinearGradient(colors: [dark, mid, dark]).createShader(can.outerRect));
+      if (g.kind == Gear.smoke) canvas.drawRect(Rect.fromLTWH(-r * .575, -r * .7, r * 1.15, r * .4), Paint()..color = const Color(0xCCD5DADB));
+      canvas.drawRect(Rect.fromCenter(center: Offset(0, -r * 1.35), width: r * .6, height: r * .4), Paint()..color = const Color(0xFF9A9A93));
+      canvas.restore();
+      return;
+    }
     final body = Rect.fromCenter(center: Offset.zero, width: r * 1.6, height: r * 2.0);
     canvas.drawOval(body.shift(Offset(r * 0.15, r * 0.2)), Paint()..color = const Color(0x55000000));
     canvas.drawOval(
@@ -284,6 +303,35 @@ class DamageNumbers extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- vertical bars
+
+/// The armour plate beside the health bar: what is left of it, and in numbers.
+class PlateBar extends StatelessWidget {
+  final double value, height; // value: 0..1 of a new plate
+  final String label;
+  const PlateBar({super.key, required this.value, required this.label, required this.height});
+
+  static const _blue = Color(0xFF45C8FF);
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Container(
+            width: 11,
+            height: height,
+            padding: const EdgeInsets.all(1.5),
+            alignment: Alignment.bottomCenter,
+            decoration: BoxDecoration(color: const Color(0x8806131F), borderRadius: BorderRadius.circular(3), border: Border.all(color: _blue, width: 1.2)),
+            child: FractionallySizedBox(heightFactor: value.clamp(0.0, 1.0), child: Container(decoration: BoxDecoration(color: _blue, borderRadius: BorderRadius.circular(1.5)))),
+          ),
+          const SizedBox(width: 5),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.shield, size: 20, color: _blue, shadows: [Shadow(color: Color(0xAA000000), blurRadius: 4)]),
+            Text(label, style: teko(20, color: _blue).copyWith(height: 1, shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 4)])),
+          ]),
+        ]),
+      );
+}
 
 /// Thin vertical bar with a value label, used for health (left edge) and
 /// ammo cells (right edge), as in the reference HUD.

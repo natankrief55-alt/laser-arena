@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 
 import 'motion.dart';
 import 'viewmodel_data.dart';
+import 'viewmodel_sig.dart';
 import 'weapons.dart';
 
 /// Drives the first-person weapon: recoil, muzzle flash, reload and
@@ -137,6 +138,8 @@ _ReloadPose _reloadPose(double t, String id, int cycles) {
   return p;
 }
 
+Viewmodel? viewmodelOf(Weapon w) => signatureViewmodels[w.art] ?? viewmodels[w.id];
+
 class WeaponView extends StatefulWidget {
   final Weapon weapon;
   final WeaponController controller;
@@ -173,7 +176,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final vm = viewmodels[widget.weapon.id];
+    final vm = viewmodelOf(widget.weapon);
     if (vm == null) return;
     // all frames of one weapon must stay decoded, or the reload stutters
     final cache = PaintingBinding.instance.imageCache;
@@ -233,7 +236,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final w = widget.weapon;
-    final vm = viewmodels[w.id];
+    final vm = viewmodelOf(w);
     if (vm == null) return const SizedBox.shrink();
     final c = widget.controller;
     final rp = vm.reload != null ? _ReloadPose() : _reloadPose(c.reloadProgress, w.id, c.reloadCycles);

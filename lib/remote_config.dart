@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'combat.dart';
+import 'gear.dart';
 import 'match.dart';
 import 'progress.dart';
+import 'signature.dart';
 
 /// Everything the admin dashboard can change without a new app version:
 /// prices, rewards, ads, announcements, events, maintenance.
@@ -83,6 +85,9 @@ class RC {
     Progress.win = _v(rw, 'xpWin', Progress.win);
     Progress.play = _v(rw, 'xpPlay', Progress.play);
     if (m['combat'] is Map) Combat.apply(m['combat'] as Map);
+    if (m['gear'] is Map) GearRule.apply(m['gear'] as Map);
+    if (m['guns'] is Map) Signature.apply(m['guns'] as Map);
+    if (m['economy'] is Map) Economy.apply(m['economy'] as Map);
     final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
     adsEnabled = _v(ad, 'enabled', adsEnabled);
     interstitialEvery = _v(ad, 'interstitialEvery', interstitialEvery);

@@ -57,8 +57,6 @@ class PrecisionStreak {
     given++;
     return true;
   }
-
-  int get total => given * coins;
 }
 
 /// The bonus coin rising from the enemy, then flying to the player.

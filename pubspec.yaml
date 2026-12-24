@@ -37,6 +37,10 @@ flutter:
     - assets/anim/rifle/
     - assets/anim/shotgun/
     - assets/anim/sniper/
+    - assets/anim/phoenix/
+    - assets/anim/storm/
+    - assets/anim/void/
+    - assets/gear/
     - assets/soldier/
     - assets/menu/
   fonts:

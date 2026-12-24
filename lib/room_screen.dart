@@ -9,7 +9,10 @@ import 'hud.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
 import 'match.dart';
+import 'gear.dart';
+import 'signature.dart';
 import 'store.dart';
+import 'wallet.dart';
 import 'ui.dart';
 import 'weapons.dart';
 
@@ -219,7 +222,7 @@ class _RoomScreenState extends State<RoomScreen> {
               const SizedBox(width: 4),
               Text(shirtColors[p.color].name, style: rubik(10, color: Colors.white70, w: FontWeight.w400)),
             ]),
-            Expanded(child: Center(child: Image.asset(w.thumb, fit: BoxFit.contain))),
+            Expanded(child: Center(child: Image.asset(p.rare(s.weaponIndex)?.at(1).thumb ?? w.thumb, fit: BoxFit.contain))),
           ]),
         ),
       ),
@@ -269,7 +272,7 @@ class _CreateRoomSheetState extends State<CreateRoomSheet> {
   late int _target = _options[1];
   late bool _teams = widget.teams;
   late int _weapon = widget.weapon;
-  bool _grenades = false;
+  bool _grenades = true;
 
   List<int> get _options => _mode == GameMode.hits ? const [5, 10, 20, 30] : const [3, 5, 10, 15];
 
@@ -285,7 +288,7 @@ class _CreateRoomSheetState extends State<CreateRoomSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final canGrenade = Store.grenadesUnlocked;
+    final canGrenade = Store.grenadesUnlocked || Gear.values.any((g) => Wallet.stock(g) > 0);
     return Directionality(
       textDirection: Lang.direction,
       child: Padding(

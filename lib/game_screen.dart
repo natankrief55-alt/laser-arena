@@ -25,6 +25,10 @@ import 'sfx.dart';
 import 'weapon_view.dart';
 import 'bgm.dart';
 import 'fx.dart';
+import 'gear.dart';
+import 'loadout_screen.dart';
+import 'signature.dart';
+import 'tactics.dart';
 import 'grenade.dart';
 import 'store.dart';
 import 'shot_fx.dart';
@@ -46,7 +50,8 @@ class GameScreen extends StatefulWidget {
   final MatchSession? session;
   final int startWeapon;
   final bool soldiers; // SOLO against soldiers instead of drones
-  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0, this.soldiers = false});
+  final Weapon? trial; // SOLO: a gun from the store, to feel it before buying
+  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0, this.soldiers = false, this.trial});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -75,7 +80,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   // weapon state
   late final int _wep = (widget.session?.weaponIndex ?? widget.startWeapon).clamp(0, weapons.length - 1);
-  late final Map<String, int> _ammo = {for (final w in weapons) w.id: w.mag};
+  late final Weapon weapon = widget.trial ?? Loadout.gun(_wep);
+  late final Signature? _rare = Signature.byId(weapon.skin);
+  BeamStyle get _style => _rare?.style ?? BeamStyle.laser;
+  Color get _beamColor => _rare?.color ?? Settings.laserColor;
+  late final Map<String, int> _ammo = {weapon.id: weapon.mag};
   // laser cells recharge without limit: no running out, no getting stuck
   late final Map<String, int> _reserve = {for (final w in weapons) w.id: 1 << 30};
   bool _reloading = false;
@@ -110,6 +119,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   int _grenades = Store.grenadesPerLife;
   Grenade? _grenade;
   bool _aiming = false; // the grenade button is held
+  Gear _throwing = Gear.frag; // what that button throws
+  final _tac = Tactics();
+  bool _tray = false;
+  ui.Image? _cloud, _helper;
+  final List<KillFx> _killFx = [];
   Landing? _landing; // SOLO: where it would land
   bool _wasAlive = true;
 
@@ -165,14 +179,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _book = HitBook();
   int _quietSince = 0; // the last time I was hit
   double _healIn = 1;
-  int _xpWon = 0;
+  int _xpWon = 0, _coinsWon = 0, _bonusPaid = 0;
   bool _left = false;
   String? _nemesis; // who took me down last
   MatchSession? get _s => widget.session;
   StreamSubscription<MatchEvent>? _evSub;
   double _hurtT = 1; // damage flash progress
   double _hurtAmt = 0.3;
-  final List<({String text, DateTime at})> _feed = [];
+  final List<({String from, String to, String weapon, DateTime at})> _feed = [];
   double _respawnPoll = 0;
   GeoTracker? _geo;
   double? _hitDir; // relative bearing of the last shooter, degrees
@@ -180,8 +194,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final Map<String, DateTime> _pings = {}; // enemies shown on radar after they fire
   DateTime _openedAt = DateTime.now();
   bool get _countingDown => _s != null && DateTime.now().difference(_openedAt).inMilliseconds < 3200;
-
-  Weapon get weapon => weapons[_wep];
 
   @override
   void initState() {
@@ -192,6 +204,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     Bgm.instance.enter(this, _s == null ? Scene.training : Scene.battle);
     _motion.start();
     _loadDrone();
+    _loadGear();
     if (_solo) SharedPreferences.getInstance().then((p) => _bestWave = p.getInt(_bestKey) ?? 0);
     _ticker = createTicker(_tick)..start();
     _startCamera();
@@ -228,7 +241,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   String _nameOf(String id) => _s?.players[id]?.name ?? '?';
 
   void _onEvent(MatchEvent e) {
-    final s = _s!;
+    final s = _s!, thrown = e.gear;
+    if (thrown != null) {
+      if (e.to == s.myId) _struck(thrown, e);
+      return;
+    }
+    final rare = Signature.byCode(e.weapon);
+    if (e.kill && rare != null) _rareKill(rare, e);
     if (e.from != s.myId) _pings[e.from] = DateTime.now();
     if (e.to == s.myId) {
       _hurtT = 0;
@@ -242,6 +261,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _hitDir = Geo.angleDiff(b, _motion.heading);
         _hitDirT = 0;
       }
+      if (e.weapon != 'GRENADE') _incoming(rare, e, located: shooter != null && shooter.hasLoc && mine != null);
       Sfx.instance.play('hurt', volume: .8);
       HapticFeedback.heavyImpact();
       final gren = e.weapon == 'GRENADE' ? 'gren_' : '';
@@ -249,7 +269,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _say(t('$gren${e.kill ? 'killed_by' : 'hit_by'}', [_nameOf(e.from)]), kHudRed);
     }
     if (e.kill) {
-      _feed.insert(0, (text: '${_nameOf(e.from)}  ▸  ${_nameOf(e.to)}', at: DateTime.now()));
+      _feed.insert(0, (from: _nameOf(e.from), to: _nameOf(e.to), weapon: e.weapon, at: DateTime.now()));
       if (_feed.length > 4) _feed.removeLast();
     }
   }
@@ -271,6 +291,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       i.dispose();
     }
     _solArt?.dispose();
+    _cloud?.dispose();
+    _helper?.dispose();
     _coverArt?.dispose();
     _stopCamera();
     _detector.close();
@@ -321,6 +343,23 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
   }
 
+  Future<ui.Image> _image(String a) async {
+    final data = await rootBundle.load(a);
+    final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+    return (await codec.getNextFrame()).image;
+  }
+
+  Future<void> _loadGear() async {
+    _throwing = [Gear.frag, Gear.smoke, Gear.flash, Gear.emp].firstWhere((g) => _count(g) > 0, orElse: () => Gear.frag);
+    try {
+      final i = await _image('assets/fx/smoke.webp');
+      mounted ? _cloud = i : i.dispose();
+      if (Wallet.stock(Gear.drone) == 0) return;
+      final d = await _image(droneSprites['quad']!.asset);
+      mounted ? _helper = d : d.dispose();
+    } catch (_) {}
+  }
+
   void _droneShot(Drone d) {
     if (!mounted) return;
     final view = _view;
@@ -329,6 +368,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _hitDir = rel;
     _hitDirT = 0;
     final seen = _drill.muzzleOf(d, view);
+    if (_tac.blind.on) return _wildShot(seen ?? Offset(view.size.width / 2, 0));
     // an unseen drone fires from its side of the screen edge
     final o = view.toward(d.yaw, d.elev);
     final from = seen ?? Offset(view.size.width * (.5 + o.dx * .6), view.size.height * (.5 + o.dy * .6));
@@ -341,16 +381,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final rel = angleDiff(sd.yaw, view.yaw), pan = math.sin(rel * math.pi / 180) * .8;
     final o = view.toward(sd.yaw, -4);
     final from = _troop.muzzleOf(sd, view) ?? Offset(view.size.width * (.5 + o.dx * .6), view.size.height * (.5 + o.dy * .6));
-    if (!hit) {
-      // passes beside you
-      final left = _rng.nextBool();
-      _beams.add(Beam(from, Offset(view.size.width * (left ? -.1 : 1.1), view.size.height * (.1 + _rng.nextDouble() * .7)), color: const Color(0xFFFF2E2E), width: 1.1, incoming: true));
-      Sfx.instance.play('enemy_laser', volume: .3, pan: left ? -.7 : .7);
-      return;
-    }
+    if (!hit || _tac.blind.on) return _wildShot(from);
     _hitDir = rel;
     _hitDirT = 0;
     _enemyShot(from, sd.damage, pan: pan);
+  }
+
+  /// Passes beside you.
+  void _wildShot(Offset from) {
+    final left = _rng.nextBool(), size = _view!.size;
+    _beams.add(Beam(from, Offset(size.width * (left ? -.1 : 1.1), size.height * (.1 + _rng.nextDouble() * .7)), color: const Color(0xFFFF2E2E), width: 1.1, incoming: true));
+    Sfx.instance.play('enemy_laser', volume: .3, pan: left ? -.7 : .7);
   }
 
   void _boot(Soldier sd) {
@@ -364,8 +405,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final from = muzzle ?? Offset(size.width / 2, size.height * 0.3);
     _beams.add(Beam(from, Offset(size.width * (0.42 + _rng.nextDouble() * 0.16), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.4, incoming: true));
     Sfx.instance.play('enemy_laser', volume: .7, pan: pan);
-    final dmg = damage;
-    _soloHp = math.max(0, _soloHp - dmg);
+    final stopped = math.min(_tac.shield, damage);
+    _tac.shield -= stopped;
+    _soloHp = math.max(0, _soloHp - (damage - stopped));
     _hurtAmt = 0.55;
     _hurtT = 0;
     _shakeAmt = math.min(14, _shakeAmt + 5 + damage * .3);
@@ -374,7 +416,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (_soloHp <= 0) {
       _stopFire();
       _showResults = true;
-      Wallet.addCoins(_soloCoins);
+      _coinsWon = _paySolo();
       _saveBest();
     }
   }
@@ -382,7 +424,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   int get _soloCoins => (_solo
       // a long run pays, but slower than the short soldier drill per kill
       ? _soloKilled * 3 + _soloWave * 8 + _heads
-      : 0).clamp(0, 400) + _streak.total;
+      : 0).clamp(0, 400);
+
+  /// What the run paid in the end, with the bonuses already given on the way.
+  int _paySolo() => widget.trial == null ? _bonusPaid + Wallet.earn(_soloCoins) : 0;
 
   void _saveBest() {
     if (_soloWave <= _bestWave) return;
@@ -404,6 +449,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
     if (_soloWave != _soundWave) {
       _soundWave = _soloWave;
+      _tac.newWave();
       // one more grenade every third wave
       if (_soloWave % 3 == 0) _grenades = math.min(Store.grenadesPerLife, _grenades + 1);
       Sfx.instance.play('wave_start', volume: .6);
@@ -452,8 +498,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
     final playing = _s == null && !_paused && !_showResults && _soloHp > 0 && _cam != null && _motionReady;
     if (_solo) _droneSounds(dt, playing);
-    if (playing) {
-
+    _tacTick(dt, playing);
+    if (playing && !_tac.stun.on) {
       if (_sol) {
         _troop.tick(dt, _view!, _soldierShot, onStep: _boot);
       } else {
@@ -503,7 +549,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won);
         Progress.add(_xpWon);
         _s!.finish(shots: _shots, landed: _hits, heads: _heads).catchError((_) {});
-        Wallet.addCoins(_paid(me, won));
+        _coinsWon = Wallet.earn(_paid(me, won));
       }
     }
     if (_s != null && _s!.state == 'playing' && _recorded) {
@@ -513,6 +559,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _sendHits();
     _heal(dt);
     final alive = _s?.me?.alive ?? true;
+    if (alive != _wasAlive) _tac.newLife();
     if (alive && !_wasAlive) _grenades = Store.grenadesPerLife;
     _wasAlive = alive;
     _respawnPoll += dt;
@@ -823,7 +870,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   void _shoot() {
-    if (_aiming) return; // the hand holds a grenade
     final w = weapon;
     final now = DateTime.now();
     if (_reloading || now.difference(_lastShot).inMilliseconds < w.fireMs) return;
@@ -837,6 +883,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _ammo[w.id] = _ammo[w.id]! - 1;
     _shots++;
     Sfx.instance.play(w.id);
+    if (_rare != null) Sfx.instance.play('sig_${_rare.id}', volume: w.auto ? .4 : .75);
     Buzz.gun(w.id);
     _wc.fire();
     if (w.boltAction) {
@@ -879,15 +926,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (dr != null) droneDmg[dr] = (droneDmg[dr] ?? 0) + w.damage * (w.pellets > 1 ? 1 : 2);
       if (a != null) hitsOn.putIfAbsent(a.t, () => []).add(a.zone);
       if (i < 4) {
-        _beams.add(Beam(_wc.muzzle, center + off, color: Settings.laserColor, width: w.pellets > 1 ? 0.6 : (w.damage >= 50 ? 1.6 : 1.0)));
-        _impacts.add(Impact(center + off, hit: a != null || dr != null || so != null || met?.cover != null, ring: dr != null || so != null, color: Settings.laserColor));
+        _beams.add(Beam(_wc.muzzle, center + off, color: _beamColor, style: _style, width: w.pellets > 1 ? 0.6 : (w.damage >= 50 ? 1.6 : 1.0)));
+        _impacts.add(Impact(center + off, hit: a != null || dr != null || so != null || met?.cover != null, ring: dr != null || so != null, color: _beamColor, style: _style));
       }
     }
     if (_solo && _streak.shot(precise: precise || solHead.isNotEmpty)) {
-      _bonusAt = center;
-      _bonusT = 0;
-      _say(t('precision', [PrecisionStreak.coins]), kHudGold);
-      Sfx.instance.play('coin_get', volume: .8);
+      // paid on the spot, and only what the free coin limit still allows is shown
+      final got = widget.trial == null ? Wallet.earn(PrecisionStreak.coins) : 0;
+      _bonusPaid += got;
+      if (got > 0) {
+        _bonusAt = center;
+        _bonusT = 0;
+        Sfx.instance.play('coin_get', volume: .8);
+      }
+      _say(got > 0 ? t('precision', [got]) : t('precision', ['']).replaceAll('+', '').trim(), kHudGold);
     }
     if (coverHit) Sfx.instance.play('cover_hit', volume: .5);
     if (solDmg.isNotEmpty) {
@@ -897,7 +949,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         final head = solHead.contains(sd);
         if (head) _heads++;
         final killed = _troop.hurt(sd, e.value);
-        if (killed) Buzz.kill();
+        if (killed) {
+          Buzz.kill();
+          _soloRareKill();
+        }
         _hitMarker(killed, head);
       }
     }
@@ -910,6 +965,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         Sfx.instance.play('drone_zap', volume: .55, pan: pan);
         if (killed) {
           Sfx.instance.play('drone_down', volume: (4 / d.dist).clamp(.45, 1), pan: pan);
+          _soloRareKill();
           Buzz.kill();
         }
         _hitT = 0;
@@ -954,6 +1010,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   void _reload() {
     final w = weapon;
+    if (_tac.emp.on) return _say(t('fx_jam'), const Color(0xFF7CC8FF));
     if (_reloading || _ammo[w.id] == w.mag || (_reserve[w.id] ?? 0) <= 0) return;
     _stopFire();
     _setLook(_Look.hip);
@@ -1028,7 +1085,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (s == null) return;
     for (final e in _book.due(DateTime.now().millisecondsSinceEpoch).entries) {
       final b = e.value;
-      s.hit(to: e.key, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code).then((kill) {
+      s.hit(to: e.key, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code, beam: Settings.laser).then((kill) {
         if (kill && mounted) {
           _hitMarker(true, b.zone == HitZone.head);
           _say('${tr('eliminated')}  ${_nameOf(e.key)}', kHudRed);
@@ -1057,9 +1114,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _book.clear();
     _feed.clear();
     _pings.clear();
-    for (final w in weapons) {
-      _ammo[w.id] = w.mag;
-    }
+    _ammo[weapon.id] = weapon.mag;
+    _tac.clear();
+    _killFx.clear();
     for (final d in const [0, 1000, 2000]) {
       Future.delayed(Duration(milliseconds: d), () => mounted ? Sfx.instance.play('empty', volume: .9) : null);
     }
@@ -1081,6 +1138,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (s.mode == GameMode.hp) return (me.hp / s.maxHp).clamp(0.0, 1.0);
     return (1 - me.hitsTaken / math.max(1, s.target)).clamp(0.0, 1.0);
   }
+
+  /// Damage the armour plate still takes, and that as a part of a new one.
+  double get _plateHp => _solo ? _tac.shield : (_s!.me?.shield ?? 0).toDouble();
+  double get _plate => (_plateHp / math.max(1, (_solo ? DroneDrill.maxHp : _s!.maxHp) * Gear.shield.rule.power)).clamp(0.0, 1.0);
 
   String get _healthLabel {
     final s = _s, me = s?.me;
@@ -1109,13 +1170,180 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   bool get _canAct => _s == null || (_s!.state == 'playing' && _s!.me?.alive != false && !_countingDown);
 
-  bool get _canThrow => Store.grenadesUnlocked && _grenade == null && _grenades > 0 && _canAct && !_paused && !_showResults && (!_solo || (_view != null && _soloHp > 0));
+  /// Grenades of the old unlock come free every life; the rest is bought.
+  bool get _freeFrag => Store.grenadesUnlocked && _grenades > 0;
+  int _count(Gear g) => g == Gear.frag && Store.grenadesUnlocked ? _grenades + Wallet.stock(g) : Wallet.stock(g);
+  bool _mayUse(Gear g) => _count(g) > 0 && (_tac.canUse || (g == Gear.frag && _freeFrag));
+
+  String get _limitText => t(_solo ? 'gear_wave' : 'gear_limit', [GearRule.perLife]);
+
+  bool _spend(Gear g) {
+    if (g == Gear.frag && _freeFrag) {
+      _grenades--;
+      return true;
+    }
+    if (!_tac.canUse || !Wallet.take(g)) return false;
+    _tac.used++;
+    return true;
+  }
+
+  Map<Gear, int> get _bag => {
+        for (final g in Gear.values)
+          if (_count(g) > 0) g: _count(g),
+      };
+
+  bool get _canGear => _canAct && !_paused && !_showResults && (!_solo || (_view != null && _soloHp > 0));
+  bool get _canThrow => _grenade == null && _mayUse(_throwing) && _canGear;
+
+  void _pick(Gear g) {
+    Tap.click();
+    _tray = false;
+    if (g.thrown) {
+      _throwing = g;
+      return;
+    }
+    if (!_canGear) return;
+    if (!_mayUse(g)) return _say(_limitText, kHudGold);
+    final s = _s;
+    if (g.needsHealth && s != null && s.mode != GameMode.hp) return _say(t('only_hp'), kHudGold);
+    final full = _solo ? DroneDrill.maxHp.toDouble() : s!.maxHp.toDouble(), hp = _solo ? _soloHp : s!.me?.hp ?? full;
+    if (g == Gear.medkit && hp >= full) return _say(t('hp_full'), kHudGold);
+    if (!_solo && g == Gear.radar && _geo?.last == null) return _say(t('no_gps'), kHudGold);
+    if (!_spend(g)) return;
+    Sfx.instance.play('gear_${g.name}', volume: .85);
+    Buzz.click();
+    final rule = g.rule;
+    switch (g) {
+      case Gear.shield:
+        _solo ? _tac.shield = full * rule.power : s!.plate(full * rule.power).catchError((_) {});
+      case Gear.medkit:
+        _solo ? _soloHp = math.min(full, _soloHp + full * rule.power) : s!.heal(full * rule.power, upTo: full).catchError((_) {});
+      case Gear.drone:
+        _tac.drone.start(rule.secs);
+      case Gear.radar:
+        _tac.radar.start(rule.secs);
+      default:
+    }
+    _say(g.title, kHudGreen);
+  }
+
+  /// Enemies the scanner or the drone sees, nearest first.
+  List<(String?, Object?, Blip)> _found() {
+    final out = <(String?, Object?, Blip)>[];
+    if (_solo) {
+      final v = _view;
+      if (v == null) return out;
+      if (_sol) {
+        for (final e in _troop.soldiers) {
+          if (e.alive) out.add((null, e, (rel: angleDiff(e.yaw, v.yaw), dist: e.dist)));
+        }
+      } else {
+        for (final e in _drill.drones) {
+          if (e.alive) out.add((null, e, (rel: angleDiff(e.yaw, v.yaw), dist: e.dist)));
+        }
+      }
+    } else {
+      final s = _s!, mine = _geo?.last, now = DateTime.now().millisecondsSinceEpoch;
+      if (mine == null) return out;
+      for (final p in s.players.values) {
+        if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || (now - p.locTs).abs() > 15000 || (s.teams && p.team == s.me?.team)) continue;
+        out.add((p.id, null, (rel: Geo.angleDiff(Geo.bearing(mine.latitude, mine.longitude, p.lat!, p.lng!), _motion.heading), dist: Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!))));
+      }
+    }
+    return out..sort((a, b) => a.$3.dist!.compareTo(b.$3.dist!));
+  }
+
+  void _tacTick(double dt, bool playing) {
+    _killFx.removeWhere((k) => k.t >= 1);
+    if (_solo && !playing) return;
+    _tac.tick(dt);
+    if (!_canAct || !_tac.droneFires(dt)) return;
+    final found = _found();
+    if (found.isEmpty) return;
+    final (id, foe, blip) = found.first;
+    final size = MediaQuery.of(context).size, from = HelperDrone.at(size, _tac.drone);
+    // toward the enemy: at it when it's in the picture, else out of that side
+    final a = (blip.rel - 90) * math.pi / 180;
+    var to = size.center(Offset.zero) + Offset(math.cos(a), math.sin(a)) * size.width * .62;
+    final v = _view;
+    if (foe is Drone && v != null) to = _drill.placeOf(foe, v)?.center ?? to;
+    if (foe is Soldier && v != null) to = _troop.placeOf(foe, v)?.fromMetres(const Offset(0, 1.1)) ?? to;
+    _beams.add(Beam(from, to, color: const Color(0xFF39FF88), width: .9));
+    Sfx.instance.play('enemy_laser', volume: .4, pan: .3);
+    if (foe is Drone) {
+      if (_drill.hurt(foe, (Gear.drone.rule.power * 600).round())) {
+        Sfx.instance.play('drone_down', volume: .7);
+        _hitMarker(true);
+      }
+    } else if (foe is Soldier) {
+      if (_troop.hurt(foe, (Gear.drone.rule.power * 600).round())) _hitMarker(true);
+    } else if (id != null && _s!.mode == GameMode.hp && blip.dist! < 60) {
+      final dmg = _s!.maxHp * Gear.drone.rule.power;
+      _s!.hit(to: id, zone: HitZone.body, damage: dmg, weapon: 'DRONE').then((kill) {
+        if (kill && mounted) _hitMarker(true);
+      }).catchError((_) {});
+    }
+  }
+
+  /// Something landed on me.
+  void _struck(Gear g, MatchEvent e) {
+    if (_s?.me?.alive == false) return;
+    final secs = (e.secs > 0 ? e.secs : g.rule.secs).clamp(0.0, 30.0);
+    switch (g) {
+      case Gear.smoke:
+        _tac.smoke.start(secs);
+      case Gear.flash:
+        _tac.flash.start(secs);
+      case Gear.emp:
+        _tac.emp.start(secs);
+        if (_scoped) _setLook(_Look.hip);
+      default:
+        return;
+    }
+    Sfx.instance.play('gear_${g.name}');
+    Buzz.hurt();
+    _say(t('fx_${g.name}', [_nameOf(e.from)]), kHudWhite);
+  }
+
+  /// The shot that hit me, seen coming from its shooter in their own beam.
+  void _incoming(Signature? rare, MatchEvent e, {required bool located}) {
+    final size = MediaQuery.of(context).size;
+    final a = ((located ? _hitDir ?? 0 : 0) - 90) * math.pi / 180;
+    final from = located && (_hitDir ?? 0).abs() < 30 ? Offset(size.width * (.5 + (_hitDir ?? 0) / kHFov), size.height * .42) : size.center(Offset.zero) + Offset(math.cos(a) * size.width * .6, math.sin(a) * size.height * .6);
+    _beams.add(Beam(from, Offset(size.width * (.42 + _rng.nextDouble() * .16), size.height * 1.05),
+        color: rare?.color ?? Settings.laserColors[e.beam.clamp(0, Settings.laserColors.length - 1)], style: rare?.style ?? BeamStyle.laser, width: 1.4, incoming: true));
+    if (rare != null) Sfx.instance.play('sig_${rare.id}', volume: .6);
+  }
+
+  /// Someone fell to a rare gun: heard by all, seen by whoever looks there.
+  void _rareKill(Signature rare, MatchEvent e) {
+    final s = _s!, size = MediaQuery.of(context).size, mine = _geo?.last, down = s.players[e.to];
+    final close = e.to == s.myId || e.from == s.myId;
+    Sfx.instance.play('kill_${rare.id}', volume: close ? 1 : .6);
+    if (close) {
+      _killFx.add(KillFx(rare.style, size.center(Offset.zero), size.height * (e.to == s.myId ? .55 : .30)));
+    } else if (mine != null && down != null && down.hasLoc) {
+      final b = Geo.bearing(mine.latitude, mine.longitude, down.lat!, down.lng!);
+      if (Geo.angleDiff(b, _motion.heading).abs() < kHFov / 2) _killFx.add(KillFx(rare.style, worldToScreen(size, b, -2, _motion.heading, _motion.pitch), size.height * .18));
+    }
+  }
+
+  void _soloRareKill() {
+    final rare = _rare;
+    if (rare == null) return;
+    final size = MediaQuery.of(context).size;
+    Sfx.instance.play('kill_${rare.id}', volume: .8);
+    _killFx.add(KillFx(rare.style, size.center(Offset.zero), size.height * .22));
+  }
 
   /// The button is held: show where it would land until it is let go.
   bool _holdGrenade() {
-    if (!_canThrow) return false;
-    _stopFire();
+    if (!_canThrow) {
+      if (_count(_throwing) > 0 && !_mayUse(_throwing)) _say(_limitText, kHudGold);
+      return false;
+    }
     _setLook(_Look.hip);
+    _tray = false;
     _aiming = true;
     _landing = null;
     _aimTick(0);
@@ -1147,15 +1375,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _throwGrenade() {
     if (!_aiming) return;
     _aiming = false;
-    if (!_canThrow) return;
-    _grenades--;
+    if (!_canThrow || !_spend(_throwing)) return;
+    final kind = _throwing;
     final seed = _rng.nextInt(1 << 30), l = _landing;
     if (_solo && l != null) {
-      _grenade = Grenade(bearing: l.yaw, elev: l.elev, dist: l.dist, seed: seed, air: l.air, path: Throw.fromHand(_view!, landingPoint(l)));
+      _grenade = Grenade(bearing: l.yaw, elev: l.elev, dist: l.dist, seed: seed, kind: kind, air: l.air, path: Throw.fromHand(_view!, landingPoint(l)));
     } else {
       final f = _farThrow;
-      _grenade = Grenade(bearing: _motion.heading, elev: f.elev, dist: f.dist, seed: seed);
+      _grenade = Grenade(bearing: _motion.heading, elev: f.elev, dist: f.dist, seed: seed, kind: kind);
     }
+    if (_count(kind) == 0) _throwing = _bag.keys.where((g) => g.thrown).firstOrNull ?? Gear.frag;
     Sfx.instance.play('throw', volume: .8);
     Buzz.click();
   }
@@ -1204,17 +1433,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   void _explode(Grenade g) {
+    g.exploded = true;
+    final frag = g.kind == Gear.frag;
+    if (!frag) Sfx.instance.play('gear_${g.kind.name}', volume: .9);
     if (_solo) {
-      g.exploded = true;
-      _soloExplode(g);
+      if (frag) return _soloExplode(g);
+      // they can't see you, or their guns and rotors are jammed
+      (g.kind == Gear.emp ? _tac.stun : _tac.blind).start(g.kind.rule.secs);
       return;
     }
-    g.exploded = true;
-    Sfx.instance.play('explosion');
+    if (frag) Sfx.instance.play('explosion');
     HapticFeedback.heavyImpact();
-    Future.delayed(const Duration(milliseconds: 120), HapticFeedback.heavyImpact);
+    if (frag) Future.delayed(const Duration(milliseconds: 120), HapticFeedback.heavyImpact);
     final near = (10 / g.dist).clamp(0.4, 1.5);
-    _shakeAmt = math.min(40, 18 + 20 * near);
+    if (frag) _shakeAmt = math.min(40, 18 + 20 * near);
     final sz = MediaQuery.of(context).size;
     final land = worldToScreen(sz, g.bearing, g.elev, _motion.heading, _motion.pitch);
     const radiusM = 9.0;
@@ -1246,6 +1478,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         return;
       }
       for (final e in victims.entries) {
+        if (!frag) {
+          _hitMarker(false);
+          s.affect(e.key, g.kind).catchError((_) {});
+          _say(t('gear_got', [_nameOf(e.key)]), kHudGreen);
+          continue;
+        }
         final dmg = s.maxHp * Combat.grenade * e.value / 100;
         _hitMarker(false);
         _addDmg(dmg.round(), at: land - const Offset(0, 40));
@@ -1301,7 +1539,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _exitGame() {
     if (_s == null && _shots > 0 && !_showResults) {
       setState(() => _showResults = true);
-      Wallet.addCoins(_soloCoins);
+      _coinsWon = _paySolo();
       _saveBest();
       return;
     }
@@ -1325,7 +1563,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       nemesis: foe?.name,
       xpWon: _xpWon,
       xp: Progress.xp.value,
-      coins: me == null ? 0 : _paid(me, won),
+      coins: _coinsWon,
       asked: me?.again ?? false,
       want: r.want,
       all: r.all,
@@ -1427,7 +1665,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 _stat(Icons.whatshot, '$_heads', t('headshots')),
                 _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', t('time')),
                 _stat(_sol ? Icons.person : Icons.flight, '$_soloKilled', t(_sol ? 'soldiers_down' : 'waves_down', [_soloWave, _bestWave])),
-                _stat(Icons.toll, '+$_soloCoins', t('coins')),
+                _stat(Icons.toll, '+$_coinsWon', t('coins')),
               ]),
             ),
           ]),
@@ -1524,7 +1762,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               child: IgnorePointer(
                 child: CustomPaint(
                   size: const Size(120, 120),
-                  painter: CrosshairPainter(spread: _spread, locked: aim != null, ads: _ads),
+                  painter: CrosshairPainter(spread: _spread, locked: aim != null && !_tac.smoke.on, ads: _ads),
                 ),
               ),
             ),
@@ -1533,6 +1771,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (_aiming && (!_solo || _landing != null)) IgnorePointer(child: CustomPaint(size: size, painter: _throwPainter(size))),
           if (_grenade != null)
             IgnorePointer(child: CustomPaint(size: size, painter: GrenadePainter(_grenade!, _motion.heading, _motion.pitch, view: _solo ? _view : null))),
+          if (_killFx.isNotEmpty) IgnorePointer(child: CustomPaint(size: size, painter: KillFxPainter(_killFx))),
+          if (_tac.drone.on && _helper != null) IgnorePointer(child: CustomPaint(size: size, painter: HelperDronePainter(_tac.drone, _helper!))),
+          if (_tac.smoke.on) IgnorePointer(child: CustomPaint(size: size, painter: SmokePainter(_cloud, _tac.smoke.level(), _clockT))),
+          if (_tac.radar.on || _tac.drone.on)
+            IgnorePointer(
+              child: CustomPaint(
+                size: size,
+                painter: RadarPainter([for (final f in _found()) f.$3], math.max(_tac.radar.level(), _tac.drone.level()), _clockT),
+              ),
+            ),
           if (_bonusAt != null) IgnorePointer(child: CustomPaint(size: size, painter: BonusPainter(_bonusAt!, _bonusT))),
           IgnorePointer(child: DamageNumbers(items: _dmgNums)),
           if (_banner.isNotEmpty)
@@ -1577,7 +1825,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                   child: _ScoreBoard(session: _s!),
                 ),
                 for (final f in _feed.take(2))
-                  Padding(padding: const EdgeInsets.only(top: 3), child: Text(f.text, style: rubik(11, color: kHudWhite).copyWith(shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 3)]))),
+                  Padding(padding: const EdgeInsets.only(top: 3), child: KillLine(from: f.from, to: f.to, weapon: f.weapon)),
               ]),
             ),
           ),
@@ -1586,11 +1834,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             left: 16 + pad.left,
             top: size.height * 0.14,
             child: IgnorePointer(
-              child: VBar(
-                value: _healthFrac,
-                label: _healthLabel,
-                color: _healthFrac < 0.3 ? kHudRed : kHudWhite,
-                height: size.height * 0.32,
+              child: Opacity(
+                opacity: _tac.emp.on ? 0 : 1,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  VBar(
+                    value: _healthFrac,
+                    label: _healthLabel,
+                    color: _healthFrac < 0.3 ? kHudRed : kHudWhite,
+                    height: size.height * 0.32,
+                  ),
+                  // the plate, beside the health it protects
+                  if (_plate > 0) Positioned(left: 12, bottom: 0, child: PlateBar(value: _plate, label: '${_plateHp.ceil()}', height: size.height * .32)),
+                ]),
               ),
             ),
           ),
@@ -1599,7 +1854,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             right: 16 + pad.right,
             top: size.height * 0.14,
             child: IgnorePointer(
-              child: VBar(
+              child: Opacity(opacity: _tac.emp.on ? 0 : 1, child: VBar(
                 value: _ammo[weapon.id]! / weapon.mag,
                 label: '${_ammo[weapon.id]}',
                 sub: '/${weapon.mag}',
@@ -1607,7 +1862,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 alignRight: true,
                 segments: math.min(weapon.mag, 20),
                 height: size.height * 0.32,
-              ),
+              )),
             ),
           ),
           // bottom right: FIRE (+ reload above it when the magazine isn't full)
@@ -1652,21 +1907,28 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 ]),
               ),
             ),
+          if ((_s?.grenades ?? true) && !_aiming && _bag.isNotEmpty)
+            Positioned(
+              key: const ValueKey('bag'),
+              left: 37 + pad.left + 60 + 22,
+              bottom: size.height * 0.1 + 86,
+              child: GearTray(open: _tray, ready: _tac.canUse, items: _bag, picked: _throwing, onToggle: () => _tray = !_tray, onPick: _pick),
+            ),
           if (_s?.grenades ?? true)
             Positioned(
               key: const ValueKey('grenade'),
               left: 37 + pad.left,
               bottom: size.height * 0.1 + 82,
               child: GrenadeButton(
-                count: _grenades,
-                locked: !Store.grenadesUnlocked,
-                ready: _grenades > 0 && _grenade == null && Store.grenadesUnlocked,
+                count: _count(_throwing),
+                locked: _count(_throwing) == 0 && !Store.grenadesUnlocked,
+                ready: _grenade == null && _mayUse(_throwing),
                 aiming: _aiming,
-                icon: CustomPaint(size: const Size(26, 31), painter: _GrenadeIcon()),
+                icon: _throwing == Gear.frag ? CustomPaint(size: const Size(26, 31), painter: _GrenadeIcon()) : Image.asset(_throwing.image, width: 42, height: 42),
                 onHold: _holdGrenade,
                 onThrow: _throwGrenade,
                 onCancel: () => _aiming = false,
-                onTap: () => _say(t(Store.grenadesUnlocked ? 'gren_hold' : 'gren_off'), kHudGold),
+                onTap: () => _say(t(_count(_throwing) > 0 || Store.grenadesUnlocked ? 'gren_hold' : 'gren_off'), kHudGold),
               ),
             ),
           if (_solo && _motion.steered && _blindT > 1.5 && !_aiming)
@@ -1733,6 +1995,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 ),
               ),
             ),
+          if (_tac.emp.on) IgnorePointer(child: CustomPaint(size: size, painter: StaticPainter(_tac.emp.level(rise: .05, fall: .6), _clockT))),
+          if (_tac.flash.on) IgnorePointer(child: CustomPaint(size: size, painter: FlashPainter(_tac.flash.age, _tac.flash.left))),
           if (_hurtT < 1)
             IgnorePointer(child: CustomPaint(size: size, painter: HurtPainter(_hurtAmt * (1 - _hurtT)))),
           if (_s != null && _s!.state == 'playing' && _s!.me?.alive == false)
@@ -1914,4 +2178,32 @@ class _GrenadeIcon extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Who took down whom, with a picture of what did it.
+class KillLine extends StatelessWidget {
+  final String from, to, weapon;
+  const KillLine({super.key, required this.from, required this.to, required this.weapon});
+
+  static String? picture(String code) {
+    if (code == 'GRENADE') return Gear.frag.image;
+    if (code == 'DRONE') return Gear.drone.image;
+    final s = Signature.byCode(code);
+    return s != null ? 'assets/weapons/thumb_${s.id}.png' : weapons.where((w) => w.code == code).firstOrNull?.thumb;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = rubik(12, color: kHudWhite).copyWith(shadows: const [Shadow(color: Color(0xAA000000), blurRadius: 3)]);
+    final pic = picture(weapon), rare = Signature.byCode(weapon);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(3), border: rare == null ? null : Border.all(color: rare.color.withValues(alpha: .8))),
+      child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+        Text(from, style: style),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: pic == null ? Text('▸', style: style) : Image.asset(pic, height: 18, width: 46, fit: BoxFit.contain)),
+        Text(to, style: style),
+      ]),
+    );
+  }
 }

@@ -3,15 +3,20 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'signature.dart';
+import 'tactics.dart';
+
 /// One laser shot travelling from the muzzle to where it was aimed.
 class Beam {
   final Offset from, to;
   final Color color;
   final double width;
   final bool incoming; // shot at the player: thin far away, wider as it nears
+  final BeamStyle style;
+  final int seed = math.Random().nextInt(1 << 20);
   final DateTime born = DateTime.now();
-  Beam(this.from, this.to, {required this.color, this.width = 1, this.incoming = false});
-  double get t => DateTime.now().difference(born).inMilliseconds / 200;
+  Beam(this.from, this.to, {required this.color, this.width = 1, this.incoming = false, this.style = BeamStyle.laser});
+  double get t => DateTime.now().difference(born).inMilliseconds / (style == BeamStyle.laser ? 200 : 340);
 }
 
 /// Burst where a shot lands: a ring and sparks on a hit, a small flash otherwise.
@@ -20,8 +25,9 @@ class Impact {
   final bool hit, ring; // ring: a small lock-on mark instead of the big burst
   final Color color;
   final DateTime born = DateTime.now();
+  final BeamStyle style;
   final int seed = math.Random().nextInt(1 << 20);
-  Impact(this.at, {required this.hit, required this.color, this.ring = false});
+  Impact(this.at, {required this.hit, required this.color, this.ring = false, this.style = BeamStyle.laser});
   double get t => DateTime.now().difference(born).inMilliseconds / (hit ? 420 : 260);
 }
 
@@ -42,6 +48,46 @@ class ShotPainter extends CustomPainter {
       ..lineTo((a - n * wa / 2).dx, (a - n * wa / 2).dy)
       ..close();
     c.drawPath(path, p);
+  }
+
+  /// What a rare gun adds to the beam: embers that rise from it, lightning
+  /// that wraps it, or a dark core that swallows its light.
+  void _rare(Canvas canvas, Beam b, double t, double fade) {
+    final d = b.to - b.from, reach = math.min(1.0, t / .2), wide = b.incoming ? 1.6 : 1.0;
+    switch (b.style) {
+      case BeamStyle.laser:
+        return;
+      case BeamStyle.fire:
+        final r = math.Random(b.seed);
+        for (var i = 0; i < 22; i++) {
+          final k = r.nextDouble(), side = r.nextDouble() - .5, up = r.nextDouble(), s = (5 + r.nextDouble() * 8) * wide * (1.15 - k * .55);
+          if (k > reach) continue;
+          final p = b.from + d * k + Offset(side * 26 * t, -up * 46 * t * t - 4 * t), a = fade * (1 - up * .4);
+          canvas.drawCircle(p, s, Paint()
+            ..blendMode = BlendMode.plus
+            ..shader = ui.Gradient.radial(p, s, [Color.fromRGBO(255, 214, 120, .8 * a), Color.fromRGBO(255, 96, 12, .55 * a), const Color(0x00FF2800)], [0, .4, 1]));
+        }
+      case BeamStyle.storm:
+        final r = math.Random(b.seed + (t * 9).floor());
+        bolt(canvas, b.from, b.from + d * reach, r, b.color, fade, 2.4 * wide, rough: .05);
+        bolt(canvas, b.from + d * (.2 * reach), b.from + d * reach, r, b.color, fade * .7, 1.3 * wide, rough: .10);
+      case BeamStyle.dark:
+        final e = b.from + d * reach;
+        _taper(canvas, b.from + d * (.05 + .3 * t), e, 5 * wide, 2.4 * wide, Paint()..color = Color.fromRGBO(6, 0, 14, .95 * fade));
+        final len = d.distance, n = len < 1 ? Offset.zero : Offset(-d.dy, d.dx) / len;
+        for (final side in const [1.0, -1.0]) {
+          final path = Path();
+          for (var i = 0; i <= 26; i++) {
+            final k = i / 26 * reach, p = b.from + d * k + n * (math.sin(k * 26 + t * 16) * side * 7 * wide * (1 - k * .5));
+            i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+          }
+          canvas.drawPath(path, Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6 * wide
+            ..blendMode = BlendMode.plus
+            ..color = b.color.withValues(alpha: .9 * fade));
+        }
+    }
   }
 
   /// A thin thread of light: white-hot inside, its colour glowing around it,
@@ -79,13 +125,15 @@ class ShotPainter extends CustomPainter {
       final a = Offset.lerp(b.from, b.to, tail)!;
       final e = Offset.lerp(b.from, b.to, head)!;
       final fade = t < 0.3 ? 1.0 : (1 - (t - 0.3) / 0.7).clamp(0.0, 1.0);
-      _light(canvas, a, e, b, fade);
+      if (b.style != BeamStyle.storm) _light(canvas, a, e, b, fade);
+      _rare(canvas, b, t, fade);
     }
     for (final im in impacts) {
       final t = im.t;
       if (t >= 1 || t < 0) continue;
       final rng = math.Random(im.seed);
       final p = im.at;
+      if (im.style != BeamStyle.laser) KillFxPainter.one(canvas, im.style, p, im.hit ? 30 : 17, t, im.seed);
       if (im.ring) {
         final c = im.color.withValues(alpha: 1 - t), r = 7 + 9 * (t * 3).clamp(0.0, 1.0);
         canvas.drawCircle(p, r, Paint()

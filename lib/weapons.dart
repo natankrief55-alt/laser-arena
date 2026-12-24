@@ -48,6 +48,8 @@ class Weapon {
   final double hipSpread; // px radius when firing from the hip
   final double adsSpread; // px radius when aiming
   final int pellets;
+  final int? baseMag; // rounds the damage is worked out from, when a rare gun holds more
+  final String? skin; // the finish of a rare gun
 
   const Weapon({
     required this.id,
@@ -79,12 +81,27 @@ class Weapon {
     this.hipSpread = 10,
     this.adsSpread = 2,
     this.pellets = 1,
+    this.baseMag,
+    this.skin,
   });
 
-  String get name => t('w_$id');
-  String get desc => t('d_$id');
+  /// A rare version of this gun.
+  Weapon copy({required String skin, required String code, required int mag, required int reloadMs, required double hipSpread, required double adsSpread}) => Weapon(
+        id: id, code: code, damage: damage, fireMs: fireMs, mag: mag, reserve: reserve, reloadMs: reloadMs,
+        left: left, top: top, width: width, height: height, muzzleX: muzzleX, muzzleY: muzzleY,
+        ejectPort: ejectPort, flashSize: flashSize, recoilKick: recoilKick, recoilRot: recoilRot, recoilMs: recoilMs,
+        auto: auto, closeRange: closeRange, boltAction: boltAction, adsZoom: adsZoom, scopeZoom: scopeZoom,
+        shotgunShell: shotgunShell, headMult: headMult, range: range, hipSpread: hipSpread, adsSpread: adsSpread,
+        pellets: pellets, baseMag: this.mag, skin: skin,
+      );
+
+  /// Which pictures to draw.
+  String get art => skin ?? id;
+
+  String get name => t(skin == null ? 'w_$id' : 'sig_$skin');
+  String get desc => t(skin == null ? 'd_$id' : 'sd_$skin');
   String get sprite => 'assets/weapons/$id.png';
-  String get thumb => 'assets/weapons/thumb_$id.png';
+  String get thumb => 'assets/weapons/thumb_$art.png';
 
   /// Damage for a hit on [zone].
   int damageFor(HitZone zone) => (damage * (zone == HitZone.head ? headMult : zone.multiplier)).round();
