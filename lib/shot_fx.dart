@@ -8,8 +8,9 @@ class Beam {
   final Offset from, to;
   final Color color;
   final double width;
+  final bool incoming; // shot at the player: thin far away, wider as it nears
   final DateTime born = DateTime.now();
-  Beam(this.from, this.to, {required this.color, this.width = 1});
+  Beam(this.from, this.to, {required this.color, this.width = 1, this.incoming = false});
   double get t => DateTime.now().difference(born).inMilliseconds / 200;
 }
 
@@ -41,7 +42,30 @@ class ShotPainter extends CustomPainter {
       ..lineTo((a - n * wa / 2).dx, (a - n * wa / 2).dy)
       ..close();
     c.drawPath(path, p);
-    c.drawCircle(b, wb / 2, p);
+  }
+
+  /// A thin thread of light: white-hot inside, its colour glowing around it,
+  /// with the tail melting away instead of ending in a cut.
+  void _light(Canvas canvas, Offset a, Offset e, Beam b, double fade) {
+    if ((e - a).distance < 2) return;
+    final near = 4.2 * b.width, far = 1.5 * b.width;
+    final wa = b.incoming ? far : near, we = b.incoming ? near : far;
+    void layer(double wide, double blur, Color colour, double alpha, BlendMode mode) {
+      final p = Paint()
+        ..blendMode = mode
+        ..shader = ui.Gradient.linear(a, e, [colour.withValues(alpha: 0), colour.withValues(alpha: alpha * fade), colour.withValues(alpha: alpha * fade)], [0, .35, 1]);
+      if (blur > 0) p.maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+      _taper(canvas, a, e, wa * wide, we * wide, p);
+    }
+
+    layer(4.5, 9, b.color, .55, BlendMode.plus); // the air around it
+    layer(2.0, 2.5, b.color, .85, BlendMode.srcOver); // seen in daylight too
+    layer(1.5, 1.6, b.color, .8, BlendMode.plus);
+    layer(.7, .7, Color.lerp(b.color, Colors.white, .88)!, 1, BlendMode.srcOver);
+    final r = 7 + we * 2.2;
+    canvas.drawCircle(e, r, Paint()
+      ..blendMode = BlendMode.plus
+      ..shader = ui.Gradient.radial(e, r, [Colors.white.withValues(alpha: .95 * fade), b.color.withValues(alpha: .6 * fade), b.color.withValues(alpha: 0)], [0, .3, 1]));
   }
 
   @override
@@ -55,18 +79,7 @@ class ShotPainter extends CustomPainter {
       final a = Offset.lerp(b.from, b.to, tail)!;
       final e = Offset.lerp(b.from, b.to, head)!;
       final fade = t < 0.3 ? 1.0 : (1 - (t - 0.3) / 0.7).clamp(0.0, 1.0);
-      final w0 = 16 * b.width * (1 - tail * 0.7), w1 = 3.2 * b.width;
-      _taper(canvas, a, e, w0 * 2.2, w1 * 2.6,
-          Paint()
-            ..color = b.color.withValues(alpha: 0.28 * fade)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
-      _taper(canvas, a, e, w0, w1, Paint()..color = b.color.withValues(alpha: 0.85 * fade));
-      _taper(canvas, a, e, w0 * 0.35, w1 * 0.4, Paint()..color = Colors.white.withValues(alpha: fade));
-      // hot spot at the bolt head
-      canvas.drawCircle(e, w1 * 2.2,
-          Paint()
-            ..color = Colors.white.withValues(alpha: 0.9 * fade)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+      _light(canvas, a, e, b, fade);
     }
     for (final im in impacts) {
       final t = im.t;
@@ -126,4 +139,24 @@ class ShotPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+/// The red blink of being hit: only along the edges, so the fight stays in view.
+class HurtPainter extends CustomPainter {
+  final double strength;
+  const HurtPainter(this.strength);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(size.width / 2, size.height / 2);
+    final red = Color.fromRGBO(210, 0, 0, strength.clamp(0.0, 1.0));
+    canvas.drawRect(const Rect.fromLTRB(-1, -1, 1, 1),
+        Paint()..shader = ui.Gradient.radial(Offset.zero, 1.42, [red.withValues(alpha: 0), red.withValues(alpha: red.a * .45), red], [.58, .74, 1]));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant HurtPainter old) => old.strength != strength;
 }

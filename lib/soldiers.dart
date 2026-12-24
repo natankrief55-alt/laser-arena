@@ -3,8 +3,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'drones.dart' show DroneDrill, LookHint, blastDamage, drawEdgeMarker, drawMarker, lookHint;
+import 'drones.dart' show DroneDrill, LookHint, blastDamage, drawEdgeMarker, drawMarker, lookHint, markerRoom;
 import 'soldier_data.dart';
+import 'light.dart';
 import 'world.dart';
 
 /// What the soldier is doing right now.
@@ -87,7 +88,11 @@ class SoldierDrill {
   /// The next enemy shows up within this many degrees of where the player
   /// looks, so nobody has to whip from one side to the other.
   static const nextWithin = 36.0;
-  double get coverWide => small ? .66 : 1;
+  double get coverWide => small ? .54 : .74;
+
+  /// Covers stand this much lower than their pictures, and a crouching soldier
+  /// goes down with them, so more of him shows when he stands up.
+  static const coverHigh = .8, _deeper = 1.2 * (1 - coverHigh);
   double get _gap => small ? .42 : .55;
   double get _speed => small ? 2.6 : runSpeed;
 
@@ -346,15 +351,25 @@ class SoldierDrill {
   }
 
   /// A standing thing on the screen: feet on the floor, upright in the room.
-  Standing? _stand(WorldView view, double yaw, double dist, double w, double h, double scale) {
+  Standing? _stand(WorldView view, double yaw, double dist, double w, double h, double scale, [double sink = 0]) {
     final foot = view.project(yaw, -math.atan2(eye, dist) * 180 / math.pi);
     if (foot == null) return null;
     final m = view.pixels(1, dist) * scale; // pixels per metre
     if (foot.dx < -m * 3 || foot.dx > view.size.width + m * 3 || foot.dy < -m * 2 || foot.dy > view.size.height + m * 4) return null;
-    return Standing(foot, m, view.roll, w, h);
+    return Standing(foot, m, view.roll, w, h, sink);
   }
 
-  Standing? placeOf(Soldier s, WorldView view) => _stand(view, s.yaw, s.dist, soldierCellW / soldierCellH * soldierTall, soldierTall, s.boss ? 1.1 : 1);
+  /// Metres he is lower than his picture shows.
+  double _sink(Soldier s) => _deeper *
+      switch (s.act) {
+        Act.hidden => 1,
+        Act.rise => s.low ? 1 : 1 - (s.t / riseTime).clamp(0.0, 1.0),
+        Act.duck => s.low ? 1 : (s.t / duckTime).clamp(0.0, 1.0),
+        Act.aim || Act.burst => s.low ? 1 : 0,
+        _ => 0,
+      };
+
+  Standing? placeOf(Soldier s, WorldView view) => _stand(view, s.yaw, s.dist, soldierCellW / soldierCellH * soldierTall, soldierTall, s.boss ? 1.1 : 1, _sink(s));
   Standing? coverPlace(Cover c, WorldView view) => _stand(view, c.yaw, c.dist, coverCellW / coverCellH * soldierTall, soldierTall, 1);
 
   Offset? muzzleOf(Soldier s, WorldView view) {
@@ -374,7 +389,7 @@ class SoldierDrill {
         final m = coverPlace(o, view)?.toMetres(p);
         if (m == null) continue;
         final (w, h) = coverSolid[o.kind]!;
-        if (m.dx.abs() < w * coverWide / 2 && m.dy > -.05 && m.dy < h) return (s: null, cover: o, head: false);
+        if (m.dx.abs() < w * coverWide / 2 && m.dy > -.05 && m.dy < h * coverHigh) return (s: null, cover: o, head: false);
         continue;
       }
       final s = o as Soldier, pl = placeOf(s, view);
@@ -419,7 +434,8 @@ class SoldierDrill {
 class Standing {
   final Offset foot;
   final double metre, angle, w, h; // pixels per metre, lean, frame size in metres
-  const Standing(this.foot, this.metre, this.angle, this.w, this.h);
+  final double sink; // metres the picture is lowered into the floor
+  const Standing(this.foot, this.metre, this.angle, this.w, this.h, [this.sink = 0]);
 
   Offset toMetres(Offset p) {
     final v = p - foot, c = math.cos(-angle), s = math.sin(-angle);
@@ -432,11 +448,11 @@ class Standing {
   }
 
   /// A point of the picture (fractions of its frame) in metres.
-  Offset metresOf(Offset f, bool flip) => Offset((f.dx - .5) * w * (flip ? -1 : 1), (soldierFloor - f.dy) * h);
+  Offset metresOf(Offset f, bool flip) => Offset((f.dx - .5) * w * (flip ? -1 : 1), (soldierFloor - f.dy) * h - sink);
   Offset toScreen(Offset f, bool flip) => fromMetres(metresOf(f, flip));
 
   /// The picture's frame around the foot point, before leaning.
-  Rect get rect => Rect.fromLTWH(-w / 2 * metre, -soldierFloor * h * metre, w * metre, h * metre);
+  Rect get rect => Rect.fromLTWH(-w / 2 * metre, (sink - soldierFloor * h) * metre, w * metre, h * metre);
 }
 
 class SoldierPainter extends CustomPainter {
@@ -445,7 +461,9 @@ class SoldierPainter extends CustomPainter {
   final ui.Image? soldier, cover;
   final double t;
   final Offset smear;
-  SoldierPainter(this.drill, this.view, this.soldier, this.cover, this.t, {this.smear = Offset.zero});
+  final RoomLight? light;
+  final EdgeInsets keep;
+  SoldierPainter(this.drill, this.view, this.soldier, this.cover, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -463,9 +481,9 @@ class SoldierPainter extends CustomPainter {
     // light and markers stay readable over everything
     for (final s in drill.soldiers) {
       if (!s.alive) continue;
-      final p = drill.placeOf(s, view);
+      final p = drill.placeOf(s, view), seen = (s.age / .5).clamp(0.0, 1.0); // he fades in, so does his marker
       if (p == null) {
-        drawEdgeMarker(canvas, size, view, s.yaw, -4);
+        drawEdgeMarker(canvas, size, view, s.yaw, -4, keep);
         continue;
       }
       _light(canvas, s, p);
@@ -473,7 +491,12 @@ class SoldierPainter extends CustomPainter {
       final (f, flip) = drill.frameOf(s);
       final head = p.toScreen(soldierPoints[f].$2, flip);
       final top = Offset(head.dx, head.dy - math.max(16, p.metre * .3));
-      drawMarker(canvas, top, 0, low ? .45 : 1);
+      // behind the buttons it would be missed: point at him from beside them
+      if (top.dx < keep.left || top.dx > size.width - keep.right) {
+        drawEdgeMarker(canvas, size, view, s.yaw, -4, keep);
+      } else {
+        drawMarker(canvas, top, 0, (low ? .45 : 1) * seen * seen);
+      }
       if (!s.boss) continue;
       final r = Rect.fromCenter(center: top.translate(0, -16), width: math.max(90, p.metre), height: 4);
       canvas.drawRect(r, Paint()..color = const Color(0x66000000));
@@ -481,9 +504,10 @@ class SoldierPainter extends CustomPainter {
     }
   }
 
-  Paint _paint(double alpha) {
+  Paint _paint(double alpha, double least) {
     final p = Paint()
       ..filterQuality = FilterQuality.medium
+      ..colorFilter = light?.filter(least)
       ..color = Color.fromRGBO(255, 255, 255, alpha);
     if (smear.distance > 1.2) {
       p.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
@@ -498,8 +522,8 @@ class SoldierPainter extends CustomPainter {
     canvas.save();
     canvas.translate(p.foot.dx, p.foot.dy);
     canvas.rotate(p.angle);
-    canvas.scale(drill.coverWide, 1);
-    canvas.drawImageRect(img, Rect.fromLTWH(i * coverCellW, 0, coverCellW, coverCellH), p.rect, _paint((c.age / .7).clamp(0.0, 1.0)));
+    canvas.scale(drill.coverWide, SoldierDrill.coverHigh);
+    canvas.drawImageRect(img, Rect.fromLTWH(i * coverCellW, 0, coverCellW, coverCellH), p.rect, _paint((c.age / .7).clamp(0.0, 1.0), .24));
     canvas.restore();
   }
 
@@ -518,9 +542,10 @@ class SoldierPainter extends CustomPainter {
         ..color = Color.fromRGBO(0, 0, 0, .42 * fade)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, p.metre * .05),
     );
+    if (p.sink > 0) canvas.clipRect(Rect.fromLTRB(p.rect.left, p.rect.top, p.rect.right, p.metre * .05));
     if (flip) canvas.scale(-1, 1);
     final src = Rect.fromLTWH(f % soldierCols * soldierCellW, f ~/ soldierCols * soldierCellH, soldierCellW, soldierCellH);
-    canvas.drawImageRect(img, src, p.rect, _paint(fade));
+    canvas.drawImageRect(img, src, p.rect, _paint(fade, .42));
     if (s.boss) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = const ColorFilter.mode(Color(0x38A01010), BlendMode.srcATop));
     if (s.hitFlash > .4) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(255, 225, 190, (s.hitFlash - .4) * .7), BlendMode.srcATop));
     canvas.restore();

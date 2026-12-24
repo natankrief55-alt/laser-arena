@@ -15,6 +15,7 @@ import 'hud.dart';
 import 'i18n.dart';
 import 'geo.dart';
 import 'match.dart';
+import 'light.dart';
 import 'motion.dart';
 import 'sfx.dart';
 import 'weapon_view.dart';
@@ -186,6 +187,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   double _clockT = 0;
   // phones without a gyroscope: turning is seen by the camera
   final _turn = PictureTurn();
+  final _light = RoomLight();
+  DateTime _lightAt = DateTime(0);
   bool _watching = false;
   double _blindT = 0;
 
@@ -356,7 +359,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (!hit) {
       // passes beside you
       final left = _rng.nextBool();
-      _beams.add(Beam(from, Offset(view.size.width * (left ? -.1 : 1.1), view.size.height * (.1 + _rng.nextDouble() * .7)), color: const Color(0xFFFF2E2E), width: 1.1));
+      _beams.add(Beam(from, Offset(view.size.width * (left ? -.1 : 1.1), view.size.height * (.1 + _rng.nextDouble() * .7)), color: const Color(0xFFFF2E2E), width: 1.1, incoming: true));
       Sfx.instance.play('enemy_laser', volume: .3, pan: left ? -.7 : .7);
       return;
     }
@@ -374,11 +377,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _enemyShot(Offset? muzzle, double damage, {double pan = 0}) {
     final size = MediaQuery.of(context).size;
     final from = muzzle ?? Offset(size.width / 2, size.height * 0.3);
-    _beams.add(Beam(from, Offset(size.width * (0.42 + _rng.nextDouble() * 0.16), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.4));
+    _beams.add(Beam(from, Offset(size.width * (0.42 + _rng.nextDouble() * 0.16), size.height * 1.05), color: const Color(0xFFFF2E2E), width: 1.4, incoming: true));
     Sfx.instance.play('enemy_laser', volume: .7, pan: pan);
     final dmg = damage;
     _soloHp = math.max(0, _soloHp - dmg);
-    _hurtAmt = 0.62;
+    _hurtAmt = 0.55;
     _hurtT = 0;
     _shakeAmt = math.min(14, _shakeAmt + 5 + damage * .3);
     Buzz.hurt();
@@ -447,8 +450,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (_solo) {
       final size = MediaQuery.of(context).size;
       _zoom += ((_ads ? math.min(_maxZoom, weapon.adsZoom) : 1.0) - _zoom) * math.min(1, dt * 14);
+      _light.tick(dt);
+      if (_cam != null && !_watching) _watchPicture();
       if (_motion.steered) {
-        if (_cam != null && !_watching) _watchTurn();
         final a = _motion.attitude;
         // glide between camera frames
         a.turned += (_turn.yaw - a.turned) * math.min(1, dt * 28);
@@ -477,7 +481,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         ? Offset((_rng.nextDouble() - 0.5) * _shakeAmt, (_rng.nextDouble() - 0.5) * _shakeAmt)
         : Offset.zero;
     if (_hitT < 1) _hitT = math.min(1, _hitT + dt / 0.3);
-    if (_hurtT < 1) _hurtT = math.min(1, _hurtT + dt / 0.6);
+    if (_hurtT < 1) _hurtT = math.min(1, _hurtT + dt / 0.38);
     if (_hitDirT < 1) _hitDirT = math.min(1, _hitDirT + dt / 1.6);
     _feed.removeWhere((f) => DateTime.now().difference(f.at).inSeconds > 5);
     _dmgNums.removeWhere((d) => d.t >= 1);
@@ -523,6 +527,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _s?.respawnIfDue();
     }
     if (mounted) setState(() {});
+  }
+
+  /// AIM, grenade and FIRE stand at the sides: no enemy marker goes there.
+  EdgeInsets _markerRoom(BuildContext context) {
+    final pad = MediaQuery.of(context).padding;
+    return EdgeInsets.fromLTRB(pad.left + 118, 40, pad.right + 128, 40);
   }
 
   bool get _motionReady => !_solo || (_view != null && _motion.ready);
@@ -585,12 +595,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
   }
 
-  Future<void> _watchTurn() async {
+  /// Solo reads two things from the picture: the light of the place, and on
+  /// phones without a gyroscope also the turning.
+  Future<void> _watchPicture() async {
     _watching = true;
     try {
       await _cam?.startImageStream((img) {
         final input = _cam?.description, p = img.planes.first;
         if (input == null) return;
+        final now = DateTime.now();
+        if (now.difference(_lightAt).inMilliseconds > 200) {
+          _lightAt = now;
+          (Platform.isAndroid ? _light.nv21 : _light.bgra)(p.bytes, img.width, img.height, p.bytesPerRow);
+        }
+        if (!_motion.steered) return;
         final flipped = (input.sensorOrientation - 90 + 360) % 360 == 180;
         _turn.frame(p.bytes, img.width, img.height, p.bytesPerRow, fov: cameraFov, flipped: flipped, zoom: _ads ? math.min(_maxZoom, weapon.adsZoom) : 1);
       });
@@ -1473,9 +1491,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           ),
 
           if (_sol && _view != null)
-            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: SoldierPainter(_troop, _view!, _solArt, _coverArt, _clockT, smear: _smear)))),
+            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: SoldierPainter(_troop, _view!, _solArt, _coverArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context))))),
           if (_dronesMode && _view != null)
-            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: DronePainter(_drill, _view!, _droneArt, _clockT, smear: _smear)))),
+            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: DronePainter(_drill, _view!, _droneArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context))))),
           if (!sniperScope) IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
           if (sniperScope) const IgnorePointer(child: _SniperScope()),
           IgnorePointer(child: CustomPaint(size: size, painter: ShotPainter(_beams, _impacts))),
@@ -1659,8 +1677,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               ),
             )
           else if (!_reloading && _ammo[weapon.id]! <= weapon.mag ~/ 4)
-            Align(
-              alignment: const Alignment(-0.12, 0.12),
+            // beside the ammo number, away from the fight
+            Positioned(
+              right: 84 + pad.right,
+              top: size.height * 0.14 + 1,
               child: IgnorePointer(
                 child: Opacity(
                   opacity: 0.55 + 0.45 * math.sin(DateTime.now().millisecondsSinceEpoch / 140).abs(),
@@ -1693,17 +1713,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               ),
             ),
           if (_hurtT < 1)
-            IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    radius: 1.0,
-                    colors: [const Color(0x00FF0000), Color.fromRGBO(200, 0, 0, _hurtAmt * (1 - _hurtT))],
-                    stops: const [0.7, 1],
-                  ),
-                ),
-              ),
-            ),
+            IgnorePointer(child: CustomPaint(size: size, painter: HurtPainter(_hurtAmt * (1 - _hurtT)))),
           if (_s != null && _s!.state == 'playing' && _s!.me?.alive == false)
             Container(
               color: const Color(0x99300000),

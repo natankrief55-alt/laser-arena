@@ -81,14 +81,16 @@ jobs:
 
       - name: Build APK
         run: |
-          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=${{ github.run_number }}
+          N=$(( ${{ github.run_number }} + 1 ))  # one ahead: version 23 was only built locally
+          echo "N=$N" >> "$GITHUB_ENV"
+          flutter build apk --release --target-platform android-arm,android-arm64 --build-number=$N
           cp build/app/outputs/flutter-apk/app-release.apk laser-arena.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: "גרסה ${{ github.run_number }}"
+          tag_name: build-${{ env.N }}
+          name: "גרסה ${{ env.N }}"
           body: "${{ github.event.head_commit.message }}"
           files: laser-arena.apk
           make_latest: true

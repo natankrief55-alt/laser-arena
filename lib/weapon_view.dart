@@ -252,7 +252,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       // wide phones crop the frame's bottom, where the hands work: hold the gun
       // higher while reloading so the magazine change is in view
       final rt = c.reloading ? c.reloadProgress : 0.0;
-      final show = _ease(rt / 0.15) * (1 - _ease((rt - 0.84) / 0.16)) * math.max(0.0, (oy + fh * (w.id == 'sniper' ? 1.12 : (w.id == 'pistol' ? 1.17 : 1.24)) - sh));
+      final near = _ease(rt / 0.15) * (1 - _ease((rt - 0.84) / 0.16)) ; // 0..1
       final kick = _kick * (1 - 0.4 * _ads);
       // working the pump / bolt after the shot tugs the gun
       double tug(double at) => c.reloading ? 0 : math.exp(-math.pow((_sinceShot - at) / 0.055, 2).toDouble());
@@ -261,6 +261,11 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final sx = (-_swayX * 0.026 * sw).clamp(-sw * 0.05, sw * 0.05) * (1 - .6 * _ads);
       final sy = (_swayY * 0.04 * sh).clamp(-sh * 0.06, sh * 0.06) * (1 - .6 * _ads);
       final pivot = pt(vm.pivot);
+      // the hands need room below the gun; show it all smaller rather than
+      // let the raised gun cover the fight
+      final small = 1 - (w.id == 'pistol' ? .16 : .32) * near;
+      final low = oy + fh * (w.id == 'sniper' ? 1.12 : (w.id == 'pistol' ? 1.17 : 1.22));
+      final show = near * math.max(0.0, pivot.dy + (low - pivot.dy) * small - sh);
 
       // aim down sights: bring the muzzle toward the centre and up a little
       final m0 = pt(vm.muzzle);
@@ -271,7 +276,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final dx = sx + adsDx - lift * fw * vm.reloadShift.dx;
       final dy = sy + breathe + adsDy - lift * fh * vm.reloadShift.dy - kick * rc.up * fh + work * 0.022 * fh - show + rp.jolt * fh + (1 - _raise) * fh * 0.6;
       final rot = lift * vm.reloadCant + rc.rot * (kick * 0.6 + _side * 0.6) + work * 0.03 + ((_swayZ * .055).clamp(-.17, .17) - (_swayX * .02).clamp(-.05, .05)) * (1 - .5 * _ads);
-      final scale = 1 + kick * rc.back + _ads * 0.04;
+      final scale = (1 + kick * rc.back + _ads * 0.04) * small;
       final scaleY = scale * (1 + kick * rc.climb);
 
       // muzzle on screen after the transform

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'drone_data.dart';
+import 'light.dart';
 import 'world.dart';
 
 enum DroneKind { quad, heavy, boss }
@@ -321,10 +322,13 @@ void drawMarker(Canvas canvas, Offset c, double a, [double alpha = 1]) {
   canvas.restore();
 }
 
+const markerRoom = EdgeInsets.fromLTRB(95, 40, 95, 40);
+
 /// The same triangle at the screen's edge, pointing at an enemy out of view.
-void drawEdgeMarker(Canvas canvas, Size size, WorldView view, double yaw, double elev) {
+/// [keep] is the room the buttons take at the sides: the triangle stays out of it.
+void drawEdgeMarker(Canvas canvas, Size size, WorldView view, double yaw, double elev, [EdgeInsets keep = markerRoom]) {
   final o = view.toward(yaw, elev);
-  final hw = size.width / 2 - 95, hh = size.height / 2 - 40;
+  final hw = size.width / 2 - (o.dx < 0 ? keep.left : keep.right), hh = size.height / 2 - (o.dy < 0 ? keep.top : keep.bottom);
   final k = math.min(hw / math.max(1e-6, o.dx.abs()), hh / math.max(1e-6, o.dy.abs()));
   drawMarker(canvas, Offset(size.width / 2, size.height / 2) + o * k, math.atan2(o.dy, o.dx) - math.pi / 2);
 }
@@ -354,7 +358,9 @@ class DronePainter extends CustomPainter {
   final Map<String, ui.Image> atlas;
   final double t;
   final Offset smear; // how fast the picture slides, px per frame of exposure
-  DronePainter(this.drill, this.view, this.atlas, this.t, {this.smear = Offset.zero});
+  final RoomLight? light;
+  final EdgeInsets keep;
+  DronePainter(this.drill, this.view, this.atlas, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -362,7 +368,7 @@ class DronePainter extends CustomPainter {
     for (final d in far) {
       final p = drill.placeOf(d, view);
       if (p == null) {
-        if (d.alive) drawEdgeMarker(canvas, size, view, d.yaw, d.elev);
+        if (d.alive) drawEdgeMarker(canvas, size, view, d.yaw, d.elev, keep);
         continue;
       }
       final img = atlas[d.kind == DroneKind.quad ? 'quad' : 'heavy'];
@@ -387,6 +393,7 @@ class DronePainter extends CustomPainter {
     final fade = (d.age / .6).clamp(0.0, 1.0);
     final paint = Paint()
       ..filterQuality = FilterQuality.medium
+      ..colorFilter = light?.filter(.5)
       ..color = Color.fromRGBO(255, 255, 255, fade);
     if (smear.distance > 1.2) {
       paint.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
