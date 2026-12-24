@@ -16,11 +16,11 @@ class Beam {
 /// Burst where a shot lands: a ring and sparks on a hit, a small flash otherwise.
 class Impact {
   final Offset at;
-  final bool hit;
+  final bool hit, ring; // ring: a small lock-on mark instead of the big burst
   final Color color;
   final DateTime born = DateTime.now();
   final int seed = math.Random().nextInt(1 << 20);
-  Impact(this.at, {required this.hit, required this.color});
+  Impact(this.at, {required this.hit, required this.color, this.ring = false});
   double get t => DateTime.now().difference(born).inMilliseconds / (hit ? 420 : 260);
 }
 
@@ -73,7 +73,14 @@ class ShotPainter extends CustomPainter {
       if (t >= 1 || t < 0) continue;
       final rng = math.Random(im.seed);
       final p = im.at;
-      if (im.hit) {
+      if (im.ring) {
+        final c = im.color.withValues(alpha: 1 - t), r = 7 + 9 * (t * 3).clamp(0.0, 1.0);
+        canvas.drawCircle(p, r, Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..color = c);
+        canvas.drawCircle(p, 2.2, Paint()..color = c);
+      } else if (im.hit) {
         const orange = Color(0xFFFF9A3C);
         // flash
         canvas.drawCircle(p, 26 * (1 - t) + 6,

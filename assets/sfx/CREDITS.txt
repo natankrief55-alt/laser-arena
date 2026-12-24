@@ -1,3 +1,6 @@
-mag_out, mag_in, rack, pin, throw: built from Kenney "RPG Audio" (CC0, kenney.nl).
+Reload sounds (*_out, *_in, *_rack, *_bolt, bolt_*, shell_in, shotgun_pump): cut from CC0 recordings on opengameart.org:
+  "Handgun Reload Sound Effect" (zer0_sol), "Gun Reload Sounds" (SpringySpringo),
+  "Gun reload sound effects" (Brian MacIntosh), "Equipment Clicks III" (www.lfa.com), "Shotgun Reload Sound effects".
+pin, throw, reload (cloth): built from Kenney "RPG Audio" (CC0, kenney.nl).
 explosion: layered from Zuujis free game assets (CC0) and Kenney "Sci-Fi Sounds" (CC0).
-Gunshots: Free Firearm Sound Library (CC0).
+Gunshots: Free Firearm Sound Library (CC0), remastered by ci/sound/mix.py. Drone, boot, cover and wave sounds: synthesized (ci/drones, ci/soldier).

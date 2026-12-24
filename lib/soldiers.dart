@@ -3,228 +3,550 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'fx.dart';
+import 'drones.dart' show DroneDrill, LookHint, blastDamage, drawEdgeMarker, drawMarker, lookHint;
+import 'soldier_data.dart';
+import 'world.dart';
 
-/// A rendered soldier opponent for SOLO practice. Like the drones it stays
-/// in front of the player; it starts close and still, and with every kill
-/// the next one stands further away and moves (walks) more.
-class Soldier {
+/// What the soldier is doing right now.
+enum Act { run, hidden, rise, aim, burst, duck, hit, dead }
+
+/// Something solid standing in the room that soldiers hide behind.
+class Cover {
   final int id;
-  final double baseX, baseY, ampX, freq, phase;
-  final double heightF; // fraction of screen height
-  int hp;
-  final int maxHp;
-  final double damage, fireEvery, chargeTime;
-  double fireIn;
-  double charge = -1;
-  double flash = 0, hitFlash = 0, enter = 0, deadT = -1;
-  final double enterFrom;
-  double x = 0, vx = 0; // current offset (degrees) and its speed
-  Soldier({
-    required this.id,
-    required this.baseX,
-    required this.baseY,
-    required this.ampX,
-    required this.freq,
-    required this.phase,
-    required this.heightF,
-    required this.hp,
-    required this.damage,
-    required this.fireEvery,
-    required this.chargeTime,
-    required this.fireIn,
-    required this.enterFrom,
-  }) : maxHp = hp;
-  bool get alive => deadT < 0;
+  final String kind; // barrier, bags, crates
+  final double x, z; // metres right / ahead of where the player started
+  double age = 0;
+  int? takenBy;
+  Cover(this.id, this.kind, this.x, this.z);
+
+  double get yaw => math.atan2(x, z) * 180 / math.pi;
+  double get dist => math.sqrt(x * x + z * z);
 }
 
+class Soldier {
+  final int id;
+  final bool boss;
+  int hp;
+  final int maxHp;
+  final double damage, aimTime, nerve; // nerve: how quickly he comes out again
+  final int burst;
+
+  double x, z; // where he stands, metres
+  Cover cover;
+  Act act = Act.run;
+  double t = 0; // seconds in the current act
+  double wait = 1.5; // how long to stay hidden
+  double side = 0; // where along the cover he pops up, metres
+  int peeks = 0; // times he came out of this cover
+  bool low = false; // shows only his head and rifle
+  int shotsLeft = 0;
+  double sinceShot = 9, flash = 0, hitFlash = 0, stride = 0, age = 0;
+  double vx = 0, vz = 0;
+
+  Soldier({
+    required this.id,
+    required this.boss,
+    required this.hp,
+    required this.damage,
+    required this.aimTime,
+    required this.nerve,
+    required this.burst,
+    required this.x,
+    required this.z,
+    required this.cover,
+  }) : maxHp = hp;
+
+  bool get alive => act != Act.dead;
+  double get yaw => math.atan2(x, z) * 180 / math.pi;
+  double get dist => math.sqrt(x * x + z * z);
+
+  /// 0..1 while he takes aim: the time to shoot first or brace.
+  double get charge => act == Act.aim ? (t / aimTime).clamp(0.0, 1.0) : 0;
+}
+
+/// SOLO against soldiers: endless waves. They run in, take cover, rise to aim
+/// at the player, fire a short burst and duck. Every wave they stand further
+/// away and stay up longer, but show less of themselves: smaller targets.
 class SoldierDrill {
-  static const aspect = 0.747; // sprite width / height (from the renders)
-  final _rng = math.Random();
+  static const eye = 1.45; // the phone's height above the floor, metres
+  static const maxHp = DroneDrill.maxHp;
+  static const riseTime = .42, duckTime = .30, hitTime = .34, dieTime = .85, runSpeed = 3.7;
+
+  /// Cover spots around the starting direction: degrees and metres. New ones
+  /// join as the waves go on, wider and closer.
+  static const spots = [(-8.0, 7.8), (26.0, 8.6), (-40.0, 8.8), (9.0, 5.2), (-24.0, 5.4), (40.0, 6.4)];
+  static const _kinds = ['barrier', 'crates', 'blocks'];
+
+  /// The same for a small room: everything within reach of the real floor.
+  static const nearSpots = [(-13.0, 4.2), (16.0, 3.8), (-34.0, 3.9), (37.0, 3.7), (1.5, 4.7)];
+
+  /// Small room: closer and narrower covers, shorter runs.
+  final bool small;
+  List<(double, double)> get _spots => small ? nearSpots : spots;
+
+  /// The next enemy shows up within this many degrees of where the player
+  /// looks, so nobody has to whip from one side to the other.
+  static const nextWithin = 36.0;
+  double get coverWide => small ? .66 : 1;
+  double get _gap => small ? .42 : .55;
+  double get _speed => small ? 2.6 : runSpeed;
+
+  final math.Random _rng;
+  SoldierDrill([int? seed, this.small = false]) : _rng = math.Random(seed);
+
   final List<Soldier> soldiers = [];
-  int level = 0, killed = 0;
-  double hp = 100, banner = 0;
-  double _t = 0, _spawnIn = 1.0, _sinceHit = 99;
-  int _ids = 0;
-  double? _anchorH, _anchorP;
+  final List<Cover> covers = [];
+  int wave = 0, killed = 0;
+  double hp = maxHp, waveBanner = 0;
+  int _toSpawn = 0, _ids = 0;
+  bool _bossDue = false;
+  double _spawnIn = 0, _nextWaveIn = 1.2;
+  double? _front; // the direction the player faced at the start
 
-  int get _wanted => killed >= 16 ? 3 : (killed >= 7 ? 2 : 1);
+  bool get bossWave => wave > 0 && wave % 5 == 0;
+  static int countFor(int w) => math.min(12, 2 + (w * .7).floor());
+  static int togetherFor(int w) => math.min(4, 1 + (w + 1) ~/ 3);
 
-  void tick(double dt, double heading, double pitch, void Function(Soldier s) onShot) {
-    _t += dt;
-    _sinceHit += dt;
-    banner = math.max(0, banner - dt);
-    _anchorH ??= heading;
-    _anchorP ??= pitch.clamp(-25.0, 25.0);
-    var dh = (heading - _anchorH!) % 360;
-    if (dh > 180) dh -= 360;
-    final k = math.min(1.0, dt * 1.1);
-    _anchorH = (_anchorH! + dh * k + 360) % 360;
-    _anchorP = _anchorP! + (pitch.clamp(-25.0, 25.0) - _anchorP!) * k;
-    if (_sinceHit > 4) hp = math.min(100, hp + dt * 4);
+  /// How much further back wave [w] stands than the first one.
+  static double reachFor(int w, bool small) => math.min(small ? 1.7 : 1.9, 1 + (w - 1) * .1);
 
-    if (soldiers.where((s) => s.alive).length < _wanted) {
+  /// Chance that a soldier shows only his head.
+  static double lowFor(int w) => ((w - 2) * .16).clamp(0.0, .85);
+
+  /// Seconds he stays up after shooting, looking for the player.
+  static double lingerFor(int w) => math.min(2.2, .55 + (w - 1) * .15);
+  static int coversFor(int w) => math.min(spots.length, 2 + w);
+
+  void tick(double dt, WorldView view, void Function(Soldier s, bool hit) onShot, {void Function(Soldier s)? onStep}) {
+    _front ??= view.yaw;
+    waveBanner = math.max(0, waveBanner - dt);
+    for (final c in covers) {
+      c.age += dt;
+    }
+    final alive = soldiers.where((s) => s.alive).length;
+    if (_toSpawn == 0 && !_bossDue && alive == 0) {
+      _nextWaveIn -= dt;
+      if (_nextWaveIn <= 0) _startWave();
+    } else if ((_toSpawn > 0 || _bossDue) && alive < togetherFor(wave)) {
       _spawnIn -= dt;
-      if (_spawnIn <= 0) {
-        _spawn();
-        _spawnIn = 1.4;
-      }
+      if (_spawnIn <= 0 && _spawn(view.yaw)) _spawnIn = math.max(.8, 2.2 - wave * .08);
     }
     for (final s in soldiers) {
-      if (!s.alive) {
-        s.deadT += dt;
+      s.t += dt;
+      s.age += dt;
+      s.sinceShot += dt;
+      s.flash = math.max(0, s.flash - dt * 14);
+      s.hitFlash = math.max(0, s.hitFlash - dt * 6);
+      _act(s, dt, onShot, onStep);
+    }
+    soldiers.removeWhere((s) => !s.alive && s.t > dieTime + 1.6);
+  }
+
+  void _startWave() {
+    if (wave > 0) hp = math.min(maxHp, hp + 45);
+    wave++;
+    waveBanner = 2.6;
+    _toSpawn = countFor(wave);
+    _bossDue = bossWave;
+    _spawnIn = 1.0;
+    _nextWaveIn = 2.4;
+    // the line moves back with every wave
+    covers.clear();
+    while (covers.length < math.min(_spots.length, coversFor(wave))) {
+      final (a, near) = _spots[covers.length];
+      final r = (a + _front!) * math.pi / 180, d = near * reachFor(wave, small);
+      covers.add(Cover(covers.length, _kinds[covers.length % 3], math.sin(r) * d, math.cos(r) * d));
+    }
+  }
+
+  bool _spawn(double looking) {
+    double off(Cover c) => angleDiff(c.yaw, looking).abs();
+    var free = covers.where((c) => c.takenBy == null).toList()..sort((a, b) => off(a).compareTo(off(b)));
+    if (free.isEmpty) return false;
+    final near = free.where((c) => off(c) <= nextWithin).toList();
+    // no room nearby: wait for one while there is somebody to fight
+    if (near.isEmpty && soldiers.any((s) => s.alive)) return false;
+    free = near.isEmpty ? [free.first] : near;
+    final boss = _bossDue;
+    if (boss) {
+      _bossDue = false;
+    } else {
+      _toSpawn--;
+    }
+    final c = free[_rng.nextInt(free.length)];
+    // runs in from the side, a little further back
+    final way = angleDiff(c.yaw, _front!) >= 0 ? 1.0 : -1.0;
+    final r = (c.yaw + way * 16) * math.pi / 180, far = c.dist + (small ? .5 : 2.5);
+    final w = wave;
+    final burst = math.min(4, 1 + (w + 1) ~/ 3) + (boss ? 2 : 0);
+    final s = Soldier(
+      id: _ids++,
+      boss: boss,
+      hp: ((58 + w * 7.0) * (boss ? 6 : 1)).round(),
+      // a whole burst that lands costs about what one drone shot does
+      damage: DroneDrill.damageFor(w) * (boss ? 1.5 : 1.15) / burst + 1,
+      aimTime: math.min(1.9, 1.15 + w * .06),
+      nerve: math.min(2.2, 1 + w * .07),
+      burst: burst,
+      x: math.sin(r) * far,
+      z: math.cos(r) * far,
+      cover: c,
+    );
+    c.takenBy = s.id;
+    soldiers.add(s);
+    return true;
+  }
+
+  /// The place behind [c] where a soldier stands, seen from the player.
+  (double, double) _behind(Cover c, double side) {
+    final d = c.dist, ux = c.x / d, uz = c.z / d;
+    return (c.x + ux * _gap + uz * side, c.z + uz * _gap - ux * side);
+  }
+
+  void _go(Soldier s, Act a) {
+    s.act = a;
+    s.t = 0;
+  }
+
+  void _hide(Soldier s) {
+    _go(s, Act.hidden);
+    s.wait = (.9 + _rng.nextDouble() * 1.7) / s.nerve;
+  }
+
+  void _act(Soldier s, double dt, void Function(Soldier s, bool hit) onShot, void Function(Soldier s)? onStep) {
+    switch (s.act) {
+      case Act.run:
+        final (tx, tz) = _behind(s.cover, s.side);
+        final dx = tx - s.x, dz = tz - s.z, left = math.sqrt(dx * dx + dz * dz), step = _speed * dt;
+        if (left <= step) {
+          s.x = tx;
+          s.z = tz;
+          s.vx = s.vz = 0;
+          s.peeks = 0;
+          _hide(s);
+          return;
+        }
+        s.vx = dx / left * _speed;
+        s.vz = dz / left * _speed;
+        s.x += s.vx * dt;
+        s.z += s.vz * dt;
+        final before = (s.stride * 2).floor();
+        s.stride += dt / (small ? .74 : .66); // two footfalls per stride
+        if ((s.stride * 2).floor() != before) onStep?.call(s);
+      case Act.hidden:
+        // shuffles along to pop up somewhere else
+        final (tx, tz) = _behind(s.cover, s.side);
+        final k = math.min(1.0, dt * 4);
+        s.x += (tx - s.x) * k;
+        s.z += (tz - s.z) * k;
+        if (s.t < s.wait) return;
+        if (s.peeks >= 2 && _move(s)) return;
+        s.peeks++;
+        s.low = _rng.nextDouble() < lowFor(wave);
+        _go(s, Act.rise);
+      case Act.rise:
+        if (s.t >= riseTime) _go(s, Act.aim);
+      case Act.aim:
+        if (s.t < s.aimTime) return;
+        _go(s, Act.burst);
+        s.shotsLeft = s.burst;
+        s.sinceShot = 9;
+      case Act.burst:
+        if (s.shotsLeft > 0) {
+          if (s.sinceShot < .15) return;
+          s.shotsLeft--;
+          s.sinceShot = 0;
+          s.flash = 1;
+          // the first round is aimed, the rest wander, more so from afar
+          final first = s.shotsLeft == s.burst - 1;
+          onShot(s, first || _rng.nextDouble() < (1.15 - s.dist * .055).clamp(.45, .9));
+        } else if (s.sinceShot > lingerFor(wave)) {
+          _duck(s);
+        }
+      case Act.duck:
+        if (s.t >= duckTime) {
+          s.side = (_rng.nextDouble() * 2 - 1) * .55 * (small ? .5 : 1);
+          _hide(s);
+        }
+      case Act.hit:
+        if (s.t >= hitTime) _duck(s);
+      case Act.dead:
+        break;
+    }
+  }
+
+  void _duck(Soldier s) => _go(s, Act.duck);
+
+  /// Sprints to another free cover.
+  bool _move(Soldier s) {
+    final free = covers.where((c) => c.takenBy == null && angleDiff(c.yaw, s.cover.yaw).abs() <= nextWithin).toList();
+    if (free.isEmpty) {
+      s.peeks = 0;
+      return false;
+    }
+    s.cover.takenBy = null;
+    s.cover = free[_rng.nextInt(free.length)]..takenBy = s.id;
+    s.side = 0;
+    _go(s, Act.run);
+    return true;
+  }
+
+  /// Applies a hit; true when it was the last one.
+  bool hurt(Soldier s, int damage) {
+    if (!s.alive) return false;
+    s.hp -= damage;
+    s.hitFlash = 1;
+    if (s.hp <= 0) {
+      _go(s, Act.dead);
+      s.cover.takenBy = null;
+      killed++;
+      return true;
+    }
+    // it throws his aim off; the boss shrugs most hits off
+    final out = s.act == Act.rise || s.act == Act.aim || s.act == Act.burst;
+    if (out && (!s.boss || _rng.nextDouble() < .12)) s.low ? _duck(s) : _go(s, Act.hit);
+    return false;
+  }
+
+  /// A grenade went off at ([x], [z]): everyone near it, cover or not, with
+  /// the damage he takes.
+  List<(Soldier, int)> blast(double x, double z) => [
+        for (final s in soldiers)
+          if (s.alive)
+            if (blastDamage(math.sqrt(math.pow(s.x - x, 2) + math.pow(s.z - z, 2))) case final d when d > 0) (s, d),
+      ];
+
+  /// Which picture shows him now, and whether it is mirrored.
+  (int, bool) frameOf(Soldier s) {
+    int pick(String clip, double f) {
+      final (from, n) = soldierClips[clip]!;
+      return from + (f * n).floor().clamp(0, n - 1);
+    }
+
+    switch (s.act) {
+      case Act.run:
+        // his speed split into toward the player and across the view
+        final d = s.dist, toward = -(s.vx * s.x + s.vz * s.z) / d, across = (s.vx * s.z - s.vz * s.x) / d;
+        return (pick(toward > across.abs() * 1.1 ? 'front' : 'side', s.stride % 1), across > 0);
+      case Act.hidden:
+        return (pick('rise', 0), false);
+      case Act.rise:
+        return (pick('rise', s.t / riseTime * (s.low ? .5 : 1)), false);
+      case Act.aim:
+        return (pick(s.low ? 'peek' : 'aim', s.age / 2.6 % 1), false);
+      case Act.burst:
+        return s.sinceShot < .14 ? (pick(s.low ? 'peekfire' : 'fire', s.sinceShot / .14), false) : (pick(s.low ? 'peek' : 'aim', s.age / 2.6 % 1), false);
+      case Act.duck:
+        return (pick('rise', (1 - s.t / duckTime) * (s.low ? .5 : 1)), false);
+      case Act.hit:
+        return (pick('hit', s.t / hitTime), false);
+      case Act.dead:
+        return (pick('die', s.t / dieTime), s.id.isOdd);
+    }
+  }
+
+  /// A standing thing on the screen: feet on the floor, upright in the room.
+  Standing? _stand(WorldView view, double yaw, double dist, double w, double h, double scale) {
+    final foot = view.project(yaw, -math.atan2(eye, dist) * 180 / math.pi);
+    if (foot == null) return null;
+    final m = view.pixels(1, dist) * scale; // pixels per metre
+    if (foot.dx < -m * 3 || foot.dx > view.size.width + m * 3 || foot.dy < -m * 2 || foot.dy > view.size.height + m * 4) return null;
+    return Standing(foot, m, view.roll, w, h);
+  }
+
+  Standing? placeOf(Soldier s, WorldView view) => _stand(view, s.yaw, s.dist, soldierCellW / soldierCellH * soldierTall, soldierTall, s.boss ? 1.1 : 1);
+  Standing? coverPlace(Cover c, WorldView view) => _stand(view, c.yaw, c.dist, coverCellW / coverCellH * soldierTall, soldierTall, 1);
+
+  Offset? muzzleOf(Soldier s, WorldView view) {
+    final (f, flip) = frameOf(s);
+    return placeOf(s, view)?.toScreen(soldierPoints[f].$1, flip);
+  }
+
+  /// What a shot at [p] meets first: a soldier, a cover, or nothing.
+  ({Soldier? s, Cover? cover, bool head}) at(Offset p, WorldView view) {
+    final things = <(double, Object)>[
+      for (final s in soldiers)
+        if (s.alive) (s.dist, s),
+      for (final c in covers) (c.dist, c),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    for (final (_, o) in things) {
+      if (o is Cover) {
+        final m = coverPlace(o, view)?.toMetres(p);
+        if (m == null) continue;
+        final (w, h) = coverSolid[o.kind]!;
+        if (m.dx.abs() < w * coverWide / 2 && m.dy > -.05 && m.dy < h) return (s: null, cover: o, head: false);
         continue;
       }
-      s.enter = math.min(1, s.enter + dt / 1.3);
-      s.hitFlash = math.max(0, s.hitFlash - dt * 4);
-      s.flash = math.max(0, s.flash - dt * 5);
-      final e = Curves.easeOutCubic.transform(s.enter);
-      final nx = s.baseX + s.ampX * math.sin(_t * s.freq + s.phase) + (1 - e) * s.enterFrom * 40;
-      s.vx = dt > 0 ? (nx - s.x) / dt : 0;
-      s.x = nx;
-      if (s.enter < 1) continue;
-      if (s.charge >= 0) {
-        s.charge += dt / s.chargeTime;
-        if (s.charge >= 1) {
-          s.charge = -1;
-          s.flash = 1;
-          s.fireIn = s.fireEvery * (0.8 + _rng.nextDouble() * 0.4);
-          _sinceHit = 0;
-          onShot(s);
-        }
-      } else {
-        s.fireIn -= dt;
-        if (s.fireIn <= 0) s.charge = 0;
+      final s = o as Soldier, pl = placeOf(s, view);
+      if (pl == null) continue;
+      final (f, flip) = frameOf(s);
+      final (_, headF, chestF) = soldierPoints[f];
+      final q = pl.toMetres(p), head = pl.metresOf(headF, flip), chest = pl.metresOf(chestF, flip);
+      // a hair of forgiveness, however far he stands
+      final pad = 3 / pl.metre;
+      if ((q - head).distance < .15 + pad) return (s: s, cover: null, head: true);
+      final hips = Offset(chest.dx, math.max(.15, chest.dy - .5));
+      if (_near(q, chest, hips) < .25 + pad || _near(q, hips, Offset(hips.dx, .1)) < .22 + pad) return (s: s, cover: null, head: false);
+    }
+    return (s: null, cover: null, head: false);
+  }
+
+  static double _near(Offset p, Offset a, Offset b) {
+    final ab = b - a, l = ab.distanceSquared;
+    final k = l == 0 ? 0.0 : (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / l).clamp(0.0, 1.0);
+    return (p - a - ab * k).distance;
+  }
+
+  /// Where to look when no living soldier is on the screen.
+  LookHint? hint(WorldView view) {
+    Soldier? best;
+    var bestA = double.infinity;
+    for (final s in soldiers) {
+      if (!s.alive) continue;
+      final p = placeOf(s, view)?.fromMetres(const Offset(0, 1.1));
+      if (p != null && (Offset.zero & view.size).inflate(-10).contains(p)) return null;
+      final a = angleDiff(s.yaw, view.yaw).abs();
+      if (a < bestA) {
+        bestA = a;
+        best = s;
       }
     }
-    soldiers.removeWhere((s) => !s.alive && s.deadT > 1.0);
+    return best == null ? null : lookHint(view, best.yaw, -4);
+  }
+}
+
+/// Places a floor-standing sprite: metres right of and above its foot point.
+class Standing {
+  final Offset foot;
+  final double metre, angle, w, h; // pixels per metre, lean, frame size in metres
+  const Standing(this.foot, this.metre, this.angle, this.w, this.h);
+
+  Offset toMetres(Offset p) {
+    final v = p - foot, c = math.cos(-angle), s = math.sin(-angle);
+    return Offset(v.dx * c - v.dy * s, -(v.dx * s + v.dy * c)) / metre;
   }
 
-  void _spawn() {
-    final lvl = killed;
-    level = lvl + 1;
-    banner = 1.8;
-    final side = soldiers.where((s) => s.alive).isEmpty ? 0.0 : (_rng.nextBool() ? 1.0 : -1.0);
-    soldiers.add(Soldier(
-      id: _ids++,
-      baseX: side * 12 + (_rng.nextDouble() - 0.5) * math.min(14, lvl * 1.5),
-      baseY: -2,
-      ampX: math.min(16.0, lvl * 1.6),
-      freq: 0.3 + math.min(0.7, lvl * 0.05),
-      phase: _rng.nextDouble() * 6.28,
-      heightF: math.max(0.32, 0.9 / (1 + lvl * 0.14)),
-      hp: 50 + lvl * 4,
-      damage: math.min(9.0, 4 + lvl * 0.35),
-      fireEvery: math.max(2.4, 5.5 - lvl * 0.2),
-      chargeTime: math.max(0.7, 1.3 - lvl * 0.04),
-      fireIn: 2.5 + _rng.nextDouble() * 1.5,
-      enterFrom: _rng.nextBool() ? 1 : -1,
-    ));
+  Offset fromMetres(Offset m) {
+    final v = Offset(m.dx, -m.dy) * metre, c = math.cos(angle), s = math.sin(angle);
+    return foot + Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
   }
 
-  Rect? rectOf(Soldier s, Size size, double heading, double pitch) {
-    if (_anchorH == null) return null;
-    final y = s.baseY + math.sin(_t * 1.3 + s.phase) * 0.15;
-    var c = worldToScreen(size, _anchorH! + s.x, _anchorP! + y, heading, pitch);
-    final h = size.height * s.heightF;
-    final w = h * aspect;
-    if (s.enter >= 1) {
-      c = Offset(c.dx.clamp(w * 0.6, size.width - w * 0.6), c.dy.clamp(size.height * 0.35, size.height * 0.6));
-    }
-    return Rect.fromCenter(center: c, width: w, height: h);
-  }
+  /// A point of the picture (fractions of its frame) in metres.
+  Offset metresOf(Offset f, bool flip) => Offset((f.dx - .5) * w * (flip ? -1 : 1), (soldierFloor - f.dy) * h);
+  Offset toScreen(Offset f, bool flip) => fromMetres(metresOf(f, flip));
 
-  /// Chest of the soldier: where its laser comes from.
-  Offset? chestOf(Soldier s, Size size, double heading, double pitch) {
-    final r = rectOf(s, size, heading, pitch);
-    return r == null ? null : Offset(r.center.dx, r.top + r.height * 0.32);
-  }
-
-  /// The soldier under a point, and whether it's a headshot.
-  ({Soldier s, bool head})? at(Offset p, Size size, double heading, double pitch) {
-    for (final s in soldiers.reversed) {
-      if (!s.alive || s.enter < 0.6) continue;
-      final r = rectOf(s, size, heading, pitch);
-      if (r == null) continue;
-      final head = Rect.fromCenter(center: Offset(r.center.dx, r.top + r.height * 0.1), width: r.width * 0.32, height: r.height * 0.14);
-      if (head.contains(p)) return (s: s, head: true);
-      final body = Rect.fromLTWH(r.left + r.width * 0.22, r.top + r.height * 0.17, r.width * 0.56, r.height * 0.8);
-      if (body.contains(p)) return (s: s, head: false);
-    }
-    return null;
-  }
+  /// The picture's frame around the foot point, before leaning.
+  Rect get rect => Rect.fromLTWH(-w / 2 * metre, -soldierFloor * h * metre, w * metre, h * metre);
 }
 
 class SoldierPainter extends CustomPainter {
   final SoldierDrill drill;
-  final double heading, pitch, t;
-  final List<ui.Image> idle, walk;
-  SoldierPainter(this.drill, this.heading, this.pitch, this.idle, this.walk, this.t);
+  final WorldView view;
+  final ui.Image? soldier, cover;
+  final double t;
+  final Offset smear;
+  SoldierPainter(this.drill, this.view, this.soldier, this.cover, this.t, {this.smear = Offset.zero});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final ordered = [...drill.soldiers]..sort((a, b) => a.heightF.compareTo(b.heightF));
-    for (final s in ordered) {
-      final r = drill.rectOf(s, size, heading, pitch);
-      if (r == null) continue;
-      final moving = s.vx.abs() > 2.5 && walk.isNotEmpty;
-      final frames = moving ? walk : idle;
-      if (frames.isEmpty) continue;
-      final fps = moving ? 14.0 : 10.0;
-      final img = frames[((t * fps).floor() + s.id * 3) % frames.length];
-      final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
-      final alpha = s.alive ? 1.0 : (1 - s.deadT).clamp(0.0, 1.0);
-      // contact shadow
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(r.center.dx, r.bottom - r.height * 0.02), width: r.width * 0.8, height: r.height * 0.05),
-        Paint()
-          ..color = Color.fromRGBO(0, 0, 0, 0.35 * alpha)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
-      );
-      canvas.save();
-      if (!s.alive) {
-        // falls back and fades
-        canvas.translate(r.center.dx, r.bottom);
-        canvas.rotate(-0.9 * Curves.easeIn.transform(s.deadT.clamp(0.0, 1.0)) * (s.id.isEven ? 1 : -1));
-        canvas.translate(-r.center.dx, -r.bottom);
+    final things = <(double, Object)>[
+      for (final s in drill.soldiers) (s.dist, s),
+      for (final c in drill.covers) (c.dist, c),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+    for (final (_, o) in things) {
+      if (o is Cover) {
+        _cover(canvas, o);
+      } else {
+        _body(canvas, o as Soldier);
       }
-      // walking right uses the render as is; left is mirrored
-      if (moving && s.vx < 0) {
-        canvas.translate(r.center.dx, 0);
-        canvas.scale(-1, 1);
-        canvas.translate(-r.center.dx, 0);
-      }
-      canvas.drawImageRect(img, src, r, Paint()
-        ..filterQuality = FilterQuality.high
-        ..color = Color.fromRGBO(255, 255, 255, alpha));
-      if (s.hitFlash > 0) {
-        canvas.drawImageRect(img, src, r, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(255, 60, 60, s.hitFlash * 0.6), BlendMode.srcATop));
-      }
-      canvas.restore();
+    }
+    // light and markers stay readable over everything
+    for (final s in drill.soldiers) {
       if (!s.alive) continue;
-      // laser vest light on the chest: charges red before firing
-      final chest = Offset(r.center.dx, r.top + r.height * 0.32);
-      final c = s.charge >= 0 ? s.charge : 0.0;
-      canvas.drawCircle(chest, r.width * (0.035 + 0.05 * c), Paint()
-        ..color = Color.fromRGBO(255, 40, 30, 0.35 + 0.6 * c)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4 + 10 * c));
-      if (s.flash > 0) {
-        canvas.drawCircle(chest, r.width * 0.12 * (0.6 + s.flash), Paint()
-          ..color = Color.fromRGBO(255, 200, 150, s.flash)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10));
+      final p = drill.placeOf(s, view);
+      if (p == null) {
+        drawEdgeMarker(canvas, size, view, s.yaw, -4);
+        continue;
       }
-      final top = r.top - 8;
-      final bw = r.width * 0.5;
-      final br = Rect.fromLTWH(r.center.dx - bw / 2, top - 6, bw, 4);
-      canvas.drawRRect(RRect.fromRectAndRadius(br, const Radius.circular(2)), Paint()..color = const Color(0x88000000));
-      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(br.left, br.top, bw * (s.hp / s.maxHp).clamp(0.0, 1.0), 4), const Radius.circular(2)),
-          Paint()..color = s.hp / s.maxHp > 0.35 ? const Color(0xFF3CF2A3) : const Color(0xFFFF4A4A));
-      final tri = Path()
-        ..moveTo(r.center.dx - 6, top - 20)
-        ..lineTo(r.center.dx + 6, top - 20)
-        ..lineTo(r.center.dx, top - 11)
-        ..close();
-      canvas.drawPath(tri, Paint()..color = const Color(0xFFFF2E3A));
+      _light(canvas, s, p);
+      final low = s.act == Act.hidden;
+      final (f, flip) = drill.frameOf(s);
+      final head = p.toScreen(soldierPoints[f].$2, flip);
+      final top = Offset(head.dx, head.dy - math.max(16, p.metre * .3));
+      drawMarker(canvas, top, 0, low ? .45 : 1);
+      if (!s.boss) continue;
+      final r = Rect.fromCenter(center: top.translate(0, -16), width: math.max(90, p.metre), height: 4);
+      canvas.drawRect(r, Paint()..color = const Color(0x66000000));
+      canvas.drawRect(Rect.fromLTWH(r.left, r.top, r.width * (s.hp / s.maxHp).clamp(0.0, 1.0), 4), Paint()..color = const Color(0xFFFF2E3A));
+    }
+  }
+
+  Paint _paint(double alpha) {
+    final p = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = Color.fromRGBO(255, 255, 255, alpha);
+    if (smear.distance > 1.2) {
+      p.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
+    }
+    return p;
+  }
+
+  void _cover(Canvas canvas, Cover c) {
+    final img = cover, p = drill.coverPlace(c, view);
+    if (img == null || p == null) return;
+    final i = coverOrder.indexOf(c.kind);
+    canvas.save();
+    canvas.translate(p.foot.dx, p.foot.dy);
+    canvas.rotate(p.angle);
+    canvas.scale(drill.coverWide, 1);
+    canvas.drawImageRect(img, Rect.fromLTWH(i * coverCellW, 0, coverCellW, coverCellH), p.rect, _paint((c.age / .7).clamp(0.0, 1.0)));
+    canvas.restore();
+  }
+
+  void _body(Canvas canvas, Soldier s) {
+    final img = soldier, p = drill.placeOf(s, view);
+    if (img == null || p == null) return;
+    final (f, flip) = drill.frameOf(s);
+    final gone = s.alive ? 1.0 : (1 - (s.t - SoldierDrill.dieTime - .9) / .7).clamp(0.0, 1.0);
+    final fade = math.min((s.age / .5).clamp(0.0, 1.0), gone);
+    canvas.save();
+    canvas.translate(p.foot.dx, p.foot.dy);
+    canvas.rotate(p.angle);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(0, -p.metre * .02), width: p.metre * .95, height: p.metre * .16),
+      Paint()
+        ..color = Color.fromRGBO(0, 0, 0, .42 * fade)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, p.metre * .05),
+    );
+    if (flip) canvas.scale(-1, 1);
+    final src = Rect.fromLTWH(f % soldierCols * soldierCellW, f ~/ soldierCols * soldierCellH, soldierCellW, soldierCellH);
+    canvas.drawImageRect(img, src, p.rect, _paint(fade));
+    if (s.boss) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = const ColorFilter.mode(Color(0x38A01010), BlendMode.srcATop));
+    if (s.hitFlash > .4) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(255, 225, 190, (s.hitFlash - .4) * .7), BlendMode.srcATop));
+    canvas.restore();
+  }
+
+  /// The sight glint that warns of a shot, and the flash of the shot itself.
+  void _light(Canvas canvas, Soldier s, Standing p) {
+    if (s.charge <= 0 && s.flash <= 0) return;
+    final (f, flip) = drill.frameOf(s);
+    final m = p.toScreen(soldierPoints[f].$1, flip);
+    if (s.charge > 0) {
+      final c = s.charge, r = p.metre * (.05 + .13 * c) * (1 + .1 * math.sin(t * 50));
+      canvas.drawCircle(m, r, Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = RadialGradient(colors: [Color.fromRGBO(255, 60, 40, .9 * c), const Color(0x00FF2010)]).createShader(Rect.fromCircle(center: m, radius: r)));
+      canvas.drawCircle(m, math.max(1.5, p.metre * .012), Paint()..color = Color.fromRGBO(255, 215, 205, .4 + .6 * c));
+      final star = Paint()
+        ..strokeWidth = 1.2
+        ..color = Color.fromRGBO(255, 120, 100, .7 * c);
+      canvas.drawLine(m - Offset(r * 1.7, 0), m + Offset(r * 1.7, 0), star);
+    }
+    if (s.flash > 0) {
+      final r = p.metre * .30 * (.5 + .5 * s.flash);
+      canvas.drawCircle(m, r, Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = RadialGradient(colors: [Color.fromRGBO(255, 238, 220, s.flash), Color.fromRGBO(255, 80, 45, s.flash * .6), const Color(0x00FF3010)], stops: const [0, .3, 1]).createShader(Rect.fromCircle(center: m, radius: r)));
     }
   }
 

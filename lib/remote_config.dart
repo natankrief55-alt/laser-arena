@@ -36,7 +36,7 @@ class RC {
   // messages
   static String announcement = '';
   static bool maintenance = false;
-  static String maintenanceText = 'המשחק בתחזוקה, נחזור בקרוב';
+  static String maintenanceText = '';
   static int minBuild = 0;
   static String eventTitle = 'SNIPER DUEL';
   static int eventWeapon = 3;

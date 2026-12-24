@@ -1,11 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'bgm.dart';
 import 'hud.dart';
-import 'home_screen.dart';
+import 'focus_mode.dart';
+import 'i18n.dart';
+import 'language_screen.dart';
+import 'settings.dart';
+import 'sfx.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Lang.load();
+  await Settings.load();
+  await Bgm.setup();
+  await FocusMode.load();
+  await FocusMode.loadCameraAngle();
+  Sfx.instance.init();
   SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const LaserArenaApp());
@@ -27,6 +38,13 @@ class LaserArenaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: Lang.index,
+      builder: (_, __, ___) => _app(),
+    );
+  }
+
+  Widget _app() {
     return MaterialApp(
       title: 'זירת לייזר',
       debugShowCheckedModeBanner: false,
@@ -37,7 +55,7 @@ class LaserArenaApp extends StatelessWidget {
         fontFamily: 'Rubik',
         useMaterial3: true,
       ),
-      builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+      builder: (context, child) => Directionality(textDirection: Lang.direction, child: child!),
       home: const SplashScreen(),
     );
   }
@@ -62,7 +80,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
       if (st == AnimationStatus.completed && mounted) {
         Navigator.of(context).pushReplacement(PageRouteBuilder(
           transitionDuration: const Duration(milliseconds: 500),
-          pageBuilder: (_, __, ___) => const HomeScreen(),
+          pageBuilder: (_, __, ___) => Lang.chosen ? FocusMode.firstScreen() : const LanguageScreen(),
           transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
         ));
       }
@@ -83,8 +101,10 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
         animation: _c,
         builder: (_, __) {
           final t = Curves.easeOutCubic.transform((_c.value * 1.6).clamp(0, 1));
-          return Center(
-            child: Opacity(
+          return Stack(fit: StackFit.expand, children: [
+            Opacity(opacity: t, child: Transform.scale(scale: 1.06 - _c.value * .04, child: Image.asset('assets/menu/splash.webp', fit: BoxFit.cover))),
+            const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x33000000), Color(0x00000000), Color(0xE6000000)], stops: [0, .45, 1]))),
+            Align(alignment: const Alignment(0, .86), child: Opacity(
               opacity: t,
               child: Transform.scale(
                 scale: 0.92 + t * 0.08,
@@ -102,12 +122,12 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       ]),
                     ),
                     const SizedBox(height: 10),
-                    Text('LOADING', style: teko(16, color: const Color(0x88FFFFFF), w: FontWeight.w500).copyWith(letterSpacing: 4)),
+                    Text(tr('loading'), style: teko(16 * Lang.k, color: const Color(0x88FFFFFF), w: FontWeight.w500).copyWith(letterSpacing: 4)),
                   ]),
                 ),
               ),
-            ),
-          );
+            )),
+          ]);
         },
       ),
     );

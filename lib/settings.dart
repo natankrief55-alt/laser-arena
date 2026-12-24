@@ -3,26 +3,50 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibration/vibration.dart';
 
+import 'i18n.dart';
+
 /// Player preferences kept on the device.
 class Settings {
   static bool vibration = true;
   static double volume = 1.0;
+  static bool music = true; // menus and waiting room
+  static bool ambience = true; // battle sounds during a game
+  static double musicLevel = .6, ambienceLevel = .5;
+  static bool smallRoom = true; // SOLO at home: enemies close by
   static int laser = 0;
   static const laserColors = [Color(0xFFFF3B3B), Color(0xFF39FF88), Color(0xFF3BC9FF), Color(0xFFFFD23B), Color(0xFFD03BFF)];
-  static const laserNames = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול'];
+  static List<String> get laserNames => [t('red'), t('green'), t('cyan'), t('yellow'), t('purple')];
   static Color get laserColor => laserColors[laser.clamp(0, laserColors.length - 1)];
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     vibration = p.getBool('vib') ?? true;
     volume = p.getDouble('vol') ?? 1.0;
+    music = p.getBool('music') ?? true;
+    ambience = p.getBool('ambience') ?? true;
+    musicLevel = p.getDouble('musicLevel') ?? .6;
+    ambienceLevel = p.getDouble('ambienceLevel') ?? .5;
+    smallRoom = p.getBool('smallRoom') ?? true;
     laser = p.getInt('laser') ?? 0;
+    // the sounds were mixed anew: levels chosen for the old mix no longer fit
+    if (p.getInt('mix') != 2) {
+      volume = 1;
+      ambienceLevel = .5;
+      await p.setInt('mix', 2);
+      await save();
+    }
+    Buzz.init();
   }
 
   static Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setBool('vib', vibration);
     await p.setDouble('vol', volume);
+    await p.setBool('music', music);
+    await p.setBool('ambience', ambience);
+    await p.setDouble('musicLevel', musicLevel);
+    await p.setDouble('ambienceLevel', ambienceLevel);
+    await p.setBool('smallRoom', smallRoom);
     await p.setInt('laser', laser);
   }
 }
@@ -32,6 +56,45 @@ class Settings {
 class Buzz {
   static bool? _has;
   static bool? _amp;
+
+  static void init() => _has == null ? _probe() : null;
+
+  /// A sharp kick and a fading tail, shaped by the gun: (ms, strength) pairs.
+  static const _guns = <String, List<(int, int)>>{
+    'pistol': [(30, 255), (26, 110)],
+    'rifle': [(32, 255), (18, 120)],
+    'shotgun': [(62, 255), (50, 170), (60, 70)],
+    'sniper': [(75, 255), (60, 180), (90, 80)],
+  };
+
+  static void _play(List<(int, int)> steps, VoidCallback fallback) {
+    if (!Settings.vibration) return;
+    if (_has != true) {
+      if (_has == null) _probe();
+      fallback();
+      return;
+    }
+    try {
+      if (_amp == true) {
+        Vibration.vibrate(pattern: [0, for (final s in steps) s.$1], intensities: [0, for (final s in steps) s.$2]);
+      } else {
+        Vibration.vibrate(duration: steps.first.$1);
+      }
+    } catch (_) {
+      fallback();
+    }
+  }
+
+  static void gun(String id) => _play(_guns[id]!, HapticFeedback.heavyImpact);
+
+  /// A grenade going off.
+  static void boom() => _play(const [(120, 255), (90, 200), (140, 120), (160, 50)], HapticFeedback.heavyImpact);
+
+  /// Metal on metal: magazine, bolt, pump.
+  static void click() => _play(const [(14, 150)], HapticFeedback.lightImpact);
+
+  /// An enemy goes down: a double thud, just after the shot's own kick.
+  static void kill() => Future.delayed(const Duration(milliseconds: 95), () => _play(const [(40, 255), (45, 1), (70, 210), (60, 80)], HapticFeedback.heavyImpact));
 
   static Future<void> _probe() async {
     try {
@@ -67,7 +130,11 @@ class Buzz {
     if (!Settings.vibration) return;
     try {
       if (_has == true) {
-        Vibration.vibrate(pattern: [0, 60, 60, 120]);
+        if (_amp == true) {
+          Vibration.vibrate(pattern: [0, 70, 50, 120, 90], intensities: [0, 255, 1, 220, 90]);
+        } else {
+          Vibration.vibrate(pattern: [0, 60, 60, 120]);
+        }
         return;
       }
     } catch (_) {}

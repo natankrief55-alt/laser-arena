@@ -3,255 +3,521 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'fx.dart';
+import 'drone_data.dart';
+import 'world.dart';
 
-/// Where the barrel's muzzle is inside the drone sprite (fractions).
-const _muzzle = Offset(0.4044, 0.9044);
-const _spriteAspect = 204 / 658;
+enum DroneKind { quad, heavy, boss }
 
-/// A training drone with a gun. It lives in front of the player: it is
-/// pinned to the world for small phone movements, but follows the view
-/// slowly so it never ends up behind you.
+/// An enemy drone with a place in the room: a direction and a distance. The
+/// phone turns, the drone stays.
 class Drone {
   final int id;
-  final double baseX, baseY; // degrees from the view anchor
-  final double ampX, ampY, freq, phase;
-  final double sizeF; // screen-width fraction
+  final DroneKind kind;
   int hp;
   final int maxHp;
-  final double damage;
-  final double fireEvery, chargeTime;
+  final double damage, fireEvery, chargeTime, agility, minDist;
+  final int burst;
+
+  double yaw, elev, dist; // where it is
+  double toYaw, toElev, toDist; // where it is heading
+  double vYaw = 0, vElev = 0, vDist = 0;
+  double moveIn = 0;
   double fireIn;
-  double charge = -1; // 0..1 while the barrel heats up
-  double flash = 0; // muzzle flash after a shot
-  double hitFlash = 0;
-  double enter = 0; // 0..1 flying in
-  double deadT = -1;
-  final double enterFrom;
+  double charge = -1; // 0..1 while the shot builds up
+  int burstLeft = 0;
+  double flash = 0, hitFlash = 0, stagger = 0, age = 0, deadT = -1;
+  bool warned = false; // its charge-up sound has started
+  double nose = 0; // which way it faces, degrees off the player
+
   Drone({
     required this.id,
-    required this.baseX,
-    required this.baseY,
-    required this.ampX,
-    required this.ampY,
-    required this.freq,
-    required this.phase,
-    required this.sizeF,
+    required this.kind,
     required this.hp,
     required this.damage,
     required this.fireEvery,
     required this.chargeTime,
+    required this.agility,
+    required this.minDist,
+    required this.burst,
+    required this.yaw,
+    required this.elev,
+    required this.dist,
     required this.fireIn,
-    required this.enterFrom,
-  }) : maxHp = hp;
+  })  : maxHp = hp,
+        toYaw = yaw,
+        toElev = elev,
+        toDist = dist;
+
   bool get alive => deadT < 0;
+  DroneSprite get sprite => droneSprites[kind == DroneKind.quad ? 'quad' : 'heavy']!;
+
+  /// Real size of the whole sprite frame, metres.
+  double get metres => switch (kind) { DroneKind.quad => 1.25, DroneKind.heavy => 1.75, DroneKind.boss => 3.6 };
 }
 
-/// SOLO practice: one big, almost still drone to start; every kill makes the
-/// next one a bit smaller, faster and livelier, always staying on screen.
+/// What a grenade does [metres] from where it went off.
+int blastDamage(double metres) => metres >= 4.5 ? 0 : (260 * math.pow(1 - metres / 4.5, .7)).round().clamp(40, 260);
+
+enum LookHint { left, right, up, down }
+
+/// SOLO: endless waves. Drones appear far away, around the player, and work
+/// their way closer. Every wave brings more of them, tougher and faster ones,
+/// and every fifth wave a boss.
 class DroneDrill {
-  final _rng = math.Random();
+  static const maxHp = 444.0;
+
+  final math.Random _rng;
+  DroneDrill([int? seed, this.small = false]) : _rng = math.Random(seed);
+
+  /// Small room: they appear and stay closer, in front of the real walls.
+  final bool small;
+
+  /// Degrees to each side of the starting direction they ever go: the player
+  /// has to move the phone, not spin around.
+  static const reach = 34.0;
+  double? _front;
+
   final List<Drone> drones = [];
-  int wave = 0; // current level (1-based once started)
-  int killed = 0;
-  double hp = 100;
-  double _t = 0;
+  int wave = 0, killed = 0;
+  double hp = maxHp;
   double waveBanner = 0;
-  double _spawnIn = 1.2;
-  double _sinceHit = 99;
+  int _toSpawn = 0;
+  bool _bossDue = false;
+  double _spawnIn = 0, _nextWaveIn = 1.5, _t = 0;
   int _ids = 0;
-  double? _anchorH, _anchorP;
 
-  int get _wanted => killed >= 14 ? 3 : (killed >= 6 ? 2 : 1);
+  bool get bossWave => wave > 0 && wave % 5 == 0;
+  static int countFor(int w) => math.min(12, 2 + (w * .8).floor());
+  static int togetherFor(int w) => math.min(4, 1 + w ~/ 3);
+  static double damageFor(int w) => math.min(25.0, 6 + (w - 1) * .95);
 
-  void tick(double dt, double heading, double pitch, void Function(Drone d) onShot) {
+  void tick(double dt, WorldView view, void Function(Drone d) onShot) {
     _t += dt;
-    _sinceHit += dt;
+    _front ??= view.yaw;
     waveBanner = math.max(0, waveBanner - dt);
-    // the drones' frame of reference trails the camera
-    _anchorH ??= heading;
-    _anchorP ??= pitch.clamp(-20.0, 30.0);
-    var dh = (heading - _anchorH!) % 360;
-    if (dh > 180) dh -= 360;
-    final k = math.min(1.0, dt * 1.1);
-    _anchorH = (_anchorH! + dh * k + 360) % 360;
-    _anchorP = _anchorP! + (pitch.clamp(-20.0, 30.0) - _anchorP!) * k;
-
-    // slow regeneration when not under fire
-    if (_sinceHit > 4) hp = math.min(100, hp + dt * 4);
-
     final alive = drones.where((d) => d.alive).length;
-    if (alive < _wanted) {
+
+    if (_toSpawn == 0 && !_bossDue && alive == 0) {
+      _nextWaveIn -= dt;
+      if (_nextWaveIn <= 0) {
+        if (wave > 0) hp = math.min(maxHp, hp + 45); // a breather between waves
+        wave++;
+        waveBanner = 2.6;
+        _toSpawn = countFor(wave);
+        _bossDue = bossWave;
+        _spawnIn = 1.2;
+        _nextWaveIn = 2.2;
+      }
+    } else if ((_toSpawn > 0 || _bossDue) && alive < togetherFor(wave)) {
       _spawnIn -= dt;
       if (_spawnIn <= 0) {
-        _spawn();
-        _spawnIn = 1.4;
+        _spawn(view);
+        _spawnIn = math.max(.7, 1.8 - wave * .06);
       }
     }
+
     for (final d in drones) {
+      d.age += dt;
       if (!d.alive) {
         d.deadT += dt;
         continue;
       }
-      d.enter = math.min(1, d.enter + dt / 1.1);
-      d.hitFlash = math.max(0, d.hitFlash - dt * 4);
-      d.flash = math.max(0, d.flash - dt * 5);
-      if (d.enter < 1) continue;
-      if (d.charge >= 0) {
-        d.charge += dt / d.chargeTime;
-        if (d.charge >= 1) {
-          d.charge = -1;
-          d.flash = 1;
-          d.fireIn = d.fireEvery * (0.8 + _rng.nextDouble() * 0.4);
-          _sinceHit = 0;
-          onShot(d);
-        }
-      } else {
-        d.fireIn -= dt;
-        if (d.fireIn <= 0) d.charge = 0;
-      }
+      _move(d, dt);
+      _attack(d, dt, onShot);
     }
-    drones.removeWhere((d) => !d.alive && d.deadT > 1.2);
+    drones.removeWhere((d) => !d.alive && d.deadT > 1.3);
   }
 
-  void _spawn() {
-    final lvl = killed; // 0 = first drone
-    wave = lvl + 1;
-    waveBanner = 1.8;
-    final side = drones.where((d) => d.alive).isEmpty ? 0.0 : (_rng.nextBool() ? 1.0 : -1.0);
+  /// Drones near a grenade that went off [dist] metres away in a direction.
+  List<(Drone, int)> blast(double yaw, double elev, double dist) {
+    V3 at(double y, double e, double d) {
+      const k = math.pi / 180;
+      return V3(math.sin(y * k) * math.cos(e * k), math.sin(e * k), math.cos(y * k) * math.cos(e * k)) * d;
+    }
+
+    final c = at(yaw, elev, dist);
+    return [
+      for (final d in drones)
+        if (d.alive)
+          if (blastDamage((at(d.yaw, d.elev, d.dist) - c).length) case final v when v > 0) (d, v),
+    ];
+  }
+
+  /// Whether a shot at [p] lands on the drone's eye.
+  bool onEye(Drone d, Offset p, WorldView view) {
+    final pl = placeOf(d, view);
+    return pl != null && pl.toLocal(p).distance <= math.max(9.0, pl.width * .075);
+  }
+
+  void _spawn(WorldView view) {
+    final boss = _bossDue;
+    if (boss) {
+      _bossDue = false;
+    } else {
+      _toSpawn--;
+    }
+    final w = wave;
+    final heavy = !boss && w >= 3 && _rng.nextDouble() < math.min(.6, .2 + w * .035);
+    // the first one is in front of you; later ones a little to the side of
+    // where you look, never past [reach]
+    var side = (_rng.nextDouble() * 2 - 1) * (w == 1 && _ids == 0 ? 8 : 28);
+    if (boss) side = 0;
+    final off = (angleDiff(view.yaw, _front!) + side).clamp(-reach, reach);
+    final hpBase = 26 + w * 5.0;
     drones.add(Drone(
       id: _ids++,
-      baseX: side * 10 + (_rng.nextDouble() - 0.5) * math.min(16, lvl * 1.6),
-      baseY: 3 + _rng.nextDouble() * math.min(6, 1 + lvl * 0.5),
-      ampX: math.min(14.0, lvl * 1.4),
-      ampY: math.min(5.0, lvl * 0.5),
-      freq: 0.35 + math.min(0.9, lvl * 0.06),
-      phase: _rng.nextDouble() * 6.28,
-      sizeF: math.max(0.13, 0.46 / (1 + lvl * 0.16)),
-      hp: 40 + lvl * 4,
-      damage: math.min(9.0, 4 + lvl * 0.35),
-      fireEvery: math.max(2.4, 5.5 - lvl * 0.2),
-      chargeTime: math.max(0.7, 1.3 - lvl * 0.04),
-      fireIn: 2.5 + _rng.nextDouble() * 1.5,
-      enterFrom: _rng.nextBool() ? 1 : -1,
+      kind: boss ? DroneKind.boss : (heavy ? DroneKind.heavy : DroneKind.quad),
+      hp: (hpBase * (boss ? 9 : (heavy ? 2.1 : 1))).round(),
+      damage: damageFor(w) * (heavy ? 1.25 : 1),
+      fireEvery: math.max(1.5, 4.2 - w * .14) * (heavy ? 1.2 : 1),
+      chargeTime: math.max(.55, 1.25 - w * .03) * (boss ? 1.2 : 1),
+      agility: math.min(2.4, .8 + w * .09) * (boss ? .5 : (heavy ? .75 : 1)),
+      minDist: small ? (boss ? 3.6 : math.max(2.1, 3.2 - w * .08)) : (boss ? 6 : math.max(2.6, 5.5 - w * .15)),
+      burst: boss ? 3 : 1,
+      yaw: _front! + off,
+      elev: 5 + _rng.nextDouble() * 16,
+      dist: small ? (boss ? 8 : 5.5 + _rng.nextDouble() * 1.5) : (boss ? 20 : 13 + _rng.nextDouble() * 5),
+      fireIn: 2.4 + _rng.nextDouble() * 1.6,
     ));
   }
 
-  /// Screen rect of a drone's sprite.
-  Rect? rectOf(Drone d, Size size, double heading, double pitch) {
-    if (_anchorH == null) return null;
-    final e = Curves.easeOutCubic.transform(d.enter);
-    final x = d.baseX + d.ampX * math.sin(_t * d.freq + d.phase) + (1 - e) * d.enterFrom * 45;
-    final y = d.baseY + d.ampY * math.sin(_t * d.freq * 1.3 + d.phase * 2) + math.sin(_t * 2.1 + d.phase) * 0.4;
-    var c = worldToScreen(size, _anchorH! + x, _anchorP! + y, heading, pitch);
-    final w = size.width * d.sizeF;
-    // always keep it on screen
-    if (e >= 1) {
-      c = Offset(
-        c.dx.clamp(w * 0.55, size.width - w * 0.55),
-        c.dy.clamp(size.height * 0.18, size.height * 0.62),
-      );
+  void _move(Drone d, double dt) {
+    d.moveIn -= dt;
+    if (d.moveIn <= 0) {
+      d.moveIn = (1.4 + _rng.nextDouble() * 2) / d.agility;
+      // sideways steps are metres, so close drones cross the view faster
+      final step = (_rng.nextDouble() * 2 - 1) * 3.2 * d.agility;
+      d.toYaw = d.yaw + step / d.dist * 57.3;
+      d.toYaw = d.toYaw.clamp(_front! - reach, _front! + reach);
+      d.toElev = (d.elev + (_rng.nextDouble() * 2 - 1) * 9).clamp(-4.0, 27.0);
+      d.toDist = math.max(d.minDist, d.dist * (.74 + _rng.nextDouble() * .2));
     }
-    return Rect.fromCenter(center: c, width: w, height: w * _spriteAspect);
+    final k = 3.2 * d.agility, c = 2 * .8 * math.sqrt(k);
+    d.vYaw += ((d.toYaw - d.yaw) * k - d.vYaw * c) * dt;
+    d.vElev += ((d.toElev - d.elev) * k - d.vElev * c) * dt;
+    d.vDist += ((d.toDist - d.dist) * k * .4 - d.vDist * c) * dt;
+    d.yaw += d.vYaw * dt;
+    d.elev += d.vElev * dt;
+    d.dist = math.max(2.0, d.dist + d.vDist * dt);
+    // looks where it flies, and at you when it is about to shoot
+    final aiming = d.charge >= 0 || d.fireIn < .7;
+    final want = aiming ? 0.0 : (d.vYaw * d.dist * .5).clamp(-48.0, 48.0);
+    d.nose += (want - d.nose) * math.min(1, dt * (aiming ? 6 : 2.5));
+    d.hitFlash = math.max(0, d.hitFlash - dt * 3.2);
+    d.stagger = math.max(0, d.stagger - dt * 2.6);
+    d.flash = math.max(0, d.flash - dt * 6);
   }
 
-  Offset? muzzleOf(Drone d, Size size, double heading, double pitch) {
-    final r = rectOf(d, size, heading, pitch);
-    if (r == null) return null;
-    return Offset(r.left + r.width * _muzzle.dx, r.top + r.height * _muzzle.dy);
+  void _attack(Drone d, double dt, void Function(Drone d) onShot) {
+    if (d.charge < 0) {
+      d.fireIn -= dt;
+      if (d.fireIn <= 0) {
+        d.charge = 0;
+        d.burstLeft = d.burst;
+      }
+      return;
+    }
+    d.charge += dt / d.chargeTime;
+    if (d.charge < 1) return;
+    d.flash = 1;
+    onShot(d);
+    d.burstLeft--;
+    if (d.burstLeft > 0) {
+      d.charge = .72; // the next round of a burst follows quickly
+    } else {
+      d.charge = -1;
+      d.fireIn = d.fireEvery * (.75 + _rng.nextDouble() * .5);
+    }
   }
 
-  Drone? at(Offset p, Size size, double heading, double pitch) {
+  /// Applies a hit; true when it was the last one.
+  bool hurt(Drone d, int damage) {
+    d.hp -= damage;
+    d.hitFlash = 1;
+    d.stagger = 1;
+    d.vYaw += (_rng.nextDouble() * 2 - 1) * 18 / d.dist * 3;
+    d.vElev += _rng.nextDouble() * 10 / d.dist * 3;
+    // a good hit can knock a small drone out of its shot
+    if (d.kind == DroneKind.quad && d.charge >= 0 && _rng.nextDouble() < .35) {
+      d.charge = -1;
+      d.fireIn = 1.2;
+    }
+    if (d.hp > 0 || !d.alive) return false;
+    d.deadT = 0;
+    killed++;
+
+    return true;
+  }
+
+  /// Where to look when nothing alive is on the screen.
+  LookHint? hint(WorldView view) {
     Drone? best;
-    var bestD = double.infinity;
+    var bestA = double.infinity;
     for (final d in drones) {
-      if (!d.alive || d.enter < 0.6) continue;
-      final r = rectOf(d, size, heading, pitch);
-      if (r == null) continue;
-      // body + rotors: a bit taller than the sprite's thin strip
-      final hit = Rect.fromCenter(center: r.center, width: r.width * 0.92, height: r.height * 1.35);
-      if (!hit.contains(p)) continue;
-      final dd = (r.center - p).distance;
-      if (dd < bestD) {
-        bestD = dd;
+      if (!d.alive) continue;
+      final c = placeOf(d, view)?.center;
+      if (c != null && (Offset.zero & view.size).inflate(-10).contains(c)) return null;
+      final a = angleDiff(d.yaw, view.yaw).abs() + (d.elev - view.elev).abs();
+      if (a < bestA) {
+        bestA = a;
         best = d;
       }
+    }
+    if (best == null) return null;
+    return lookHint(view, best.yaw, best.elev);
+  }
+
+  /// Where a drone is on the screen, or null when it is out of view.
+  DronePlace? placeOf(Drone d, WorldView view) {
+    final hover = math.sin(_t * 2.1 + d.id) * .06 / d.dist * 57.3;
+    final shake = d.stagger * math.sin(_t * 70 + d.id) * .05 / d.dist * 57.3;
+    final c = view.project(d.yaw + shake, d.elev + hover);
+    if (c == null) return null;
+    final w = view.pixels(d.metres, d.dist);
+    if (c.dx < -w || c.dx > view.size.width + w || c.dy < -w || c.dy > view.size.height + w) return null;
+    final bank = (d.vYaw * d.dist * .012).clamp(-.4, .4) + d.stagger * math.sin(_t * 38) * .12;
+    return DronePlace(c, w, view.roll + bank, d.sprite.cell(d.nose, -d.elev));
+  }
+
+  Offset? muzzleOf(Drone d, WorldView view) {
+    final p = placeOf(d, view);
+    return p?.toScreen(d.sprite.muzzle[p.cell]);
+  }
+
+  /// The closest living drone under a screen point.
+  Drone? at(Offset p, WorldView view) {
+    Drone? best;
+    for (final d in drones) {
+      if (!d.alive || (best != null && best.dist < d.dist)) continue;
+      final pl = placeOf(d, view);
+      if (pl == null) continue;
+      final o = pl.toLocal(p);
+      // an ellipse over the body and rotors, never smaller than a fingertip
+      final rx = math.max(16.0, pl.width * .44), ry = math.max(13.0, pl.width * .17);
+      if (o.dx * o.dx / (rx * rx) + o.dy * o.dy / (ry * ry) <= 1) best = d;
     }
     return best;
   }
 }
 
+LookHint lookHint(WorldView view, double yaw, double elev) {
+  final o = view.toward(yaw, elev);
+  if (o.dx.abs() >= o.dy.abs()) return o.dx > 0 ? LookHint.right : LookHint.left;
+  return o.dy > 0 ? LookHint.down : LookHint.up;
+}
+
+/// The red triangle over an enemy.
+void drawMarker(Canvas canvas, Offset c, double a, [double alpha = 1]) {
+  canvas.save();
+  canvas.translate(c.dx, c.dy);
+  canvas.rotate(a);
+  final tri = Path()
+    ..moveTo(-8, -7)
+    ..lineTo(8, -7)
+    ..lineTo(0, 6)
+    ..close();
+  canvas.drawPath(tri.shift(const Offset(0, 1.5)), Paint()..color = Color.fromRGBO(0, 0, 0, .33 * alpha));
+  canvas.drawPath(tri, Paint()..color = Color.fromRGBO(240, 45, 45, alpha));
+  canvas.restore();
+}
+
+/// The same triangle at the screen's edge, pointing at an enemy out of view.
+void drawEdgeMarker(Canvas canvas, Size size, WorldView view, double yaw, double elev) {
+  final o = view.toward(yaw, elev);
+  final hw = size.width / 2 - 95, hh = size.height / 2 - 40;
+  final k = math.min(hw / math.max(1e-6, o.dx.abs()), hh / math.max(1e-6, o.dy.abs()));
+  drawMarker(canvas, Offset(size.width / 2, size.height / 2) + o * k, math.atan2(o.dy, o.dx) - math.pi / 2);
+}
+
+class DronePlace {
+  final Offset center;
+  final double width, angle;
+  final int cell;
+  const DronePlace(this.center, this.width, this.angle, this.cell);
+  double get height => width * DroneSprite.aspect;
+
+  Offset toLocal(Offset p) {
+    final v = p - center, c = math.cos(-angle), s = math.sin(-angle);
+    return Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+  }
+
+  /// From a fraction of the sprite frame to the screen.
+  Offset toScreen(Offset f) {
+    final v = Offset((f.dx - .5) * width, (f.dy - .5) * height), c = math.cos(angle), s = math.sin(angle);
+    return center + Offset(v.dx * c - v.dy * s, v.dx * s + v.dy * c);
+  }
+}
+
 class DronePainter extends CustomPainter {
   final DroneDrill drill;
-  final double heading, pitch;
-  final ui.Image? img0, img1;
+  final WorldView view;
+  final Map<String, ui.Image> atlas;
   final double t;
-  DronePainter(this.drill, this.heading, this.pitch, this.img0, this.img1, this.t);
+  final Offset smear; // how fast the picture slides, px per frame of exposure
+  DronePainter(this.drill, this.view, this.atlas, this.t, {this.smear = Offset.zero});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final ordered = [...drill.drones]..sort((a, b) => a.sizeF.compareTo(b.sizeF));
-    for (final d in ordered) {
-      final r = drill.rectOf(d, size, heading, pitch);
-      if (r == null) continue;
-      if (!d.alive) {
-        ExplosionPainter((d.deadT / 1.2).clamp(0.0, 1.0), r.center, r.width * 0.4, d.id * 7919 + 3).paint(canvas, size);
+    final far = [...drill.drones]..sort((a, b) => b.dist.compareTo(a.dist));
+    for (final d in far) {
+      final p = drill.placeOf(d, view);
+      if (p == null) {
+        if (d.alive) drawEdgeMarker(canvas, size, view, d.yaw, d.elev);
         continue;
       }
-      final img = ((t * 30).floor() + d.id) % 2 == 0 ? img0 : img1;
-      // shadow so it separates from bright walls
-      canvas.drawOval(
-        Rect.fromCenter(center: r.center.translate(0, r.height * 1.4), width: r.width * 0.6, height: r.height * 0.35),
-        Paint()
-          ..color = const Color(0x30000000)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
-      );
-      canvas.save();
-      canvas.translate(r.center.dx, r.center.dy);
-      canvas.rotate(math.sin(t * 1.7 + d.phase) * 0.04);
-      canvas.translate(-r.center.dx, -r.center.dy);
-      if (img != null) {
-        final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
-        canvas.drawImageRect(img, src, r, Paint()..filterQuality = FilterQuality.high);
-        if (d.hitFlash > 0) {
-          canvas.drawImageRect(img, src, r, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(255, 255, 255, d.hitFlash * 0.75), BlendMode.srcATop));
-        }
+      final img = atlas[d.kind == DroneKind.quad ? 'quad' : 'heavy'];
+      if (img == null) continue;
+      if (!d.alive) {
+        _wreck(canvas, d, p, img);
+        continue;
       }
-      final m = Offset(r.left + r.width * _muzzle.dx, r.top + r.height * _muzzle.dy);
-      // barrel heating up before a shot: the player has time to move
-      if (d.charge >= 0) {
-        final c = d.charge;
-        canvas.drawCircle(m, r.width * (0.02 + 0.05 * c),
-            Paint()
-              ..color = Color.fromRGBO(255, 40, 30, 0.35 + 0.6 * c)
-              ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4 + 10 * c));
-        canvas.drawCircle(m, r.width * 0.1 * (1 - c) + 4,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2
-              ..color = Color.fromRGBO(255, 80, 60, 0.8 * c));
-      }
-      if (d.flash > 0) {
-        canvas.drawCircle(m, r.width * 0.08 * (0.6 + d.flash),
-            Paint()
-              ..color = Color.fromRGBO(255, 200, 150, d.flash)
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8));
-      }
-      canvas.restore();
-      // health bar + red marker above
-      final top = r.top - 10;
-      final bw = r.width * 0.36;
-      final br = Rect.fromLTWH(r.center.dx - bw / 2, top - 6, bw, 4);
-      canvas.drawRRect(RRect.fromRectAndRadius(br, const Radius.circular(2)), Paint()..color = const Color(0x88000000));
-      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(br.left, br.top, bw * (d.hp / d.maxHp).clamp(0.0, 1.0), 4), const Radius.circular(2)),
-          Paint()..color = d.hp / d.maxHp > 0.35 ? const Color(0xFF3CF2A3) : const Color(0xFFFF4A4A));
-      final tri = Path()
-        ..moveTo(r.center.dx - 6, top - 20)
-        ..lineTo(r.center.dx + 6, top - 20)
-        ..lineTo(r.center.dx, top - 11)
-        ..close();
-      canvas.drawPath(tri, Paint()..color = const Color(0xFFFF2E3A));
+      _body(canvas, d, p, img);
+      _marker(canvas, d, p);
     }
+
+  }
+
+  void _body(Canvas canvas, Drone d, DronePlace p, ui.Image img) {
+    final dst = Rect.fromCenter(center: Offset.zero, width: p.width, height: p.height);
+    final src = d.sprite.source(p.cell);
+    canvas.save();
+    canvas.translate(p.center.dx, p.center.dy);
+    canvas.rotate(p.angle);
+    // far things lose a little contrast to the air, and the entry fades in
+    final fade = (d.age / .6).clamp(0.0, 1.0);
+    final paint = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = Color.fromRGBO(255, 255, 255, fade);
+    if (smear.distance > 1.2) {
+      paint.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
+    }
+    canvas.drawImageRect(img, src, dst, paint);
+    if (d.kind == DroneKind.boss) {
+      canvas.drawImageRect(img, src, dst, Paint()
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = const ColorFilter.mode(Color(0x40B01010), BlendMode.srcATop));
+    }
+    if (d.hitFlash > .55) {
+      canvas.drawImageRect(img, src, dst, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(190, 235, 255, (d.hitFlash - .55) * 1.6), BlendMode.srcATop));
+    }
+    canvas.restore();
+
+    final m = p.toScreen(d.sprite.muzzle[p.cell]);
+    if (d.charge >= 0) {
+      // the shot builds up in cyan light: time to move or shoot first
+      final c = d.charge.clamp(0.0, 1.0), r = p.width * (.03 + .10 * c) * (1 + .08 * math.sin(t * 60));
+      canvas.drawCircle(m, r * 2.2, Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = RadialGradient(colors: [Color.fromRGBO(60, 220, 255, .75 * c), const Color(0x0030C8FF)]).createShader(Rect.fromCircle(center: m, radius: r * 2.2)));
+      canvas.drawCircle(m, r * .45, Paint()..color = Color.fromRGBO(225, 252, 255, .35 + .65 * c));
+    }
+    if (d.flash > 0) {
+      final r = p.width * .28 * (.5 + d.flash);
+      canvas.drawCircle(m, r, Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = RadialGradient(colors: [Color.fromRGBO(255, 235, 215, d.flash), Color.fromRGBO(255, 70, 40, d.flash * .6), const Color(0x00FF3010)], stops: const [0, .3, 1]).createShader(Rect.fromCircle(center: m, radius: r)));
+    }
+    if (d.hitFlash > 0) _arcs(canvas, p, d.hitFlash, d.id);
+  }
+
+  /// Electric discharge crawling over the hull.
+  void _arcs(Canvas canvas, DronePlace p, double a, int seed) {
+    final rng = math.Random(seed * 131 + (t * 24).floor());
+    final path = Path();
+    for (var i = 0; i < 6; i++) {
+      var q = p.toScreen(Offset(.5 + (rng.nextDouble() - .5) * .3, .5 + (rng.nextDouble() - .5) * .2));
+      final dir = rng.nextDouble() * math.pi * 2;
+      path.moveTo(q.dx, q.dy);
+      for (var j = 0; j < 6; j++) {
+        final b = dir + (rng.nextDouble() - .5) * 2;
+        q += Offset(math.cos(b), math.sin(b)) * p.width * .07;
+        path.lineTo(q.dx, q.dy);
+      }
+    }
+    final w = math.max(1.0, p.width * .006);
+    canvas.drawPath(path, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 3.5
+      ..blendMode = BlendMode.plus
+      ..color = Color.fromRGBO(60, 160, 255, a * .45)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, w * 2));
+    canvas.drawPath(path, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w
+      ..color = Color.fromRGBO(225, 242, 255, a));
+  }
+
+  /// The kill: a flash, an orange pressure ring, and the hull in pieces.
+  void _wreck(Canvas canvas, Drone d, DronePlace p, ui.Image img) {
+    final t = d.deadT / 1.3, out = 1 - math.pow(1 - t, 3).toDouble();
+    final rng = math.Random(d.id * 7919 + 3);
+    final src = d.sprite.source(p.cell);
+    // smoke
+    for (var i = 0; i < 9; i++) {
+      final a = rng.nextDouble() * math.pi * 2, s = .4 + rng.nextDouble() * .6;
+      final c = p.center + Offset(math.cos(a) * p.width * .3 * s * out, math.sin(a) * p.width * .18 * s * out - p.width * .16 * t);
+      final r = p.width * (.08 + .17 * out) * s, g = 45 + rng.nextInt(35);
+      canvas.drawCircle(c, r, Paint()
+        ..shader = RadialGradient(colors: [Color.fromRGBO(g, g, g + 3, .5 * (1 - t)), Color.fromRGBO(g, g, g, 0)]).createShader(Rect.fromCircle(center: c, radius: r)));
+    }
+    // twelve pieces of the real hull, thrown and falling
+    const nx = 4, ny = 3;
+    for (var i = 0; i < nx * ny; i++) {
+      final fx = (i % nx + .5) / nx - .5, fy = (i ~/ nx + .5) / ny - .5;
+      final sp = .5 + rng.nextDouble() * .9;
+      final fall = .9 * d.deadT * d.deadT;
+      final pos = p.toScreen(Offset(.5 + fx * (1 + out * sp * 1.1), .5 + fy * (1 + out * sp * 1.6))) + Offset((rng.nextDouble() - .5) * p.width * .5 * out, (fall - .25 * out * sp) * p.width * .9);
+      canvas.save();
+      canvas.translate(pos.dx, pos.dy);
+      canvas.rotate(p.angle + (rng.nextDouble() - .5) * 9 * out);
+      canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(src.left + src.width * (i % nx) / nx, src.top + src.height * (i ~/ nx) / ny, src.width / nx, src.height / ny),
+        Rect.fromCenter(center: Offset.zero, width: p.width / nx, height: p.height / ny),
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(255, 255, 255, (1.5 - t * 1.6).clamp(0.0, 1.0))
+          ..colorFilter = ColorFilter.mode(Color.fromRGBO(20, 14, 10, (.25 + t).clamp(0.0, .75)), BlendMode.srcATop),
+      );
+      canvas.restore();
+    }
+    if (t < .28) {
+      final k = 1 - t / .28, r = p.width * (.25 + .3 * (1 - k));
+      canvas.drawCircle(p.center, r, Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = RadialGradient(colors: [Color.fromRGBO(255, 244, 220, k), Color.fromRGBO(255, 150, 50, .8 * k), const Color(0x00FF6010)], stops: const [0, .35, 1]).createShader(Rect.fromCircle(center: p.center, radius: r)));
+    }
+    if (t < .5) {
+      final k = 1 - t * 2, r = p.width * (.15 + .75 * (1 - k * k));
+      canvas.drawCircle(p.center, r, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = p.width * .07 * k + 1
+        ..color = Color.fromRGBO(255, 150, 80, .55 * k)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, p.width * .02 + 1));
+      canvas.drawCircle(p.center, r, Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = Color.fromRGBO(255, 220, 180, .8 * k));
+    }
+    // sparks
+    for (var i = 0; i < 16; i++) {
+      final a = rng.nextDouble() * math.pi * 2, s = .5 + rng.nextDouble();
+      if (t > .55) break;
+      final v = Offset(math.cos(a), math.sin(a)), r = p.width * s * out * .8;
+      canvas.drawLine(p.center + v * r + Offset(0, p.width * t * t), p.center + v * (r * .86) + Offset(0, p.width * t * t * .9), Paint()
+        ..strokeWidth = 1.4
+        ..color = Color.fromRGBO(255, 200, 110, 1 - t / .55));
+    }
+  }
+
+  void _marker(Canvas canvas, Drone d, DronePlace p) {
+    final top = Offset(p.center.dx, p.center.dy - math.max(20, p.width * .24) - 10);
+    drawMarker(canvas, top, 0);
+    // the boss shows how much is left of it
+    if (d.kind != DroneKind.boss) return;
+    final r = Rect.fromCenter(center: top.translate(0, -16), width: math.max(90, p.width * .5), height: 4);
+    canvas.drawRect(r, Paint()..color = const Color(0x66000000));
+    canvas.drawRect(Rect.fromLTWH(r.left, r.top, r.width * (d.hp / d.maxHp).clamp(0.0, 1.0), 4), Paint()..color = const Color(0xFFFF2E3A));
   }
 
   @override

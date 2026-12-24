@@ -49,6 +49,23 @@ class WeaponController extends ChangeNotifier {
   }
 }
 
+/// How a gun kicks. Sizes are fractions of the frame height.
+class _Recoil {
+  final double back; // comes toward the shooter (grows)
+  final double climb; // muzzle rises while the grip stays put
+  final double up; // whole gun jumps
+  final double rot; // twist, radians
+  final double tau; // seconds to settle
+  const _Recoil(this.back, this.climb, this.up, this.rot, this.tau);
+}
+
+const _recoils = {
+  'rifle': _Recoil(.07, .07, .018, .03, .065),
+  'pistol': _Recoil(.09, .16, .03, .06, .10),
+  'shotgun': _Recoil(.13, .11, .03, .06, .17),
+  'sniper': _Recoil(.13, .11, .03, .05, .20),
+};
+
 double _ease(double x) {
   x = x.clamp(0.0, 1.0);
   return x * x * (3 - 2 * x);
@@ -136,13 +153,16 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
   Duration _last = Duration.zero;
   double _t = 0;
 
-  double _kick = 0, _kickV = 0;
+  double _push = 0, _kick = 0; // the shot's energy, and the gun following it
+  double _side = 0, _sideTo = 0; // each shot pulls a little left or right
+  double _sinceShot = 9;
   double _flash = 0;
   int _flashFrame = 0;
   double _flashRot = 0, _flashScale = 1;
   int _lastShot = 0;
   double _ads = 0, _raise = 0;
-  double _swayX = 0, _swayY = 0;
+  double _swayX = 0, _swayY = 0, _swayZ = 0;
+  double _vx = 0, _vy = 0, _vz = 0;
 
   @override
   void initState() {
@@ -155,6 +175,9 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
     super.didChangeDependencies();
     final vm = viewmodels[widget.weapon.id];
     if (vm == null) return;
+    // all frames of one weapon must stay decoded, or the reload stutters
+    final cache = PaintingBinding.instance.imageCache;
+    cache.maximumSizeBytes = math.max(cache.maximumSizeBytes, 256 << 20);
     precacheImage(AssetImage(vm.idle.asset), context);
     final seq = vm.reload;
     if (seq != null) {
@@ -179,20 +202,31 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
 
     if (c.shotId != _lastShot) {
       _lastShot = c.shotId;
-      _kickV += 26 * (0.85 + _rng.nextDouble() * 0.3);
+      _push = math.min(1.35, _push + 0.9 + _rng.nextDouble() * 0.25);
+      _sideTo = _rng.nextDouble() * 2 - 1;
+      _sinceShot = 0;
       _flash = 0.05;
       _flashFrame = _rng.nextInt(4);
       _flashRot = _rng.nextDouble() * math.pi;
       _flashScale = 0.8 + _rng.nextDouble() * 0.4;
     }
-    final k = 1000.0 / w.recoilMs * 4.5;
-    _kickV += (-(k * k) * _kick - 2 * k * 0.75 * _kickV) * dt;
-    _kick += _kickV * dt;
+    // snaps back within a couple of frames, then settles
+    _sinceShot += dt;
+    _kick += (_push - _kick) * (1 - math.exp(-dt * 85));
+    _push *= math.exp(-dt / _recoils[w.id]!.tau);
+    _side += (_sideTo * _kick - _side) * (1 - math.exp(-dt * 40));
     _flash = math.max(0, _flash - dt);
     _ads += ((c.ads ? 1 : 0) - _ads) * math.min(1, dt * 12);
     _raise += (1 - _raise) * math.min(1, dt * 5);
-    _swayX += (widget.motion.swayX - _swayX) * math.min(1, dt * 6);
-    _swayY += (widget.motion.swayY - _swayY) * math.min(1, dt * 6);
+    // the gun has weight: it trails a turn, swings a touch past and settles
+    final m = widget.motion;
+    const k = 150.0, d = 15.0;
+    _vx += ((m.swayX - _swayX) * k - _vx * d) * dt;
+    _vy += ((m.swayY - _swayY) * k - _vy * d) * dt;
+    _vz += ((m.swayZ - _swayZ) * k - _vz * d) * dt;
+    _swayX += _vx * dt;
+    _swayY += _vy * dt;
+    _swayZ += _vz * dt;
     setState(() {});
   }
 
@@ -208,17 +242,24 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final sw = box.maxWidth, sh = box.maxHeight;
       // the renders are a 16:9 frame (plus room below for the arms); its
       // centre is the camera's aim point, so centre it on the crosshair
-      final fw = sw * 0.9;
+      final fw = sw;
       final fh = fw * 9 / 16;
-      // keep the frame's right edge on the screen edge so the sleeve never shows a cut
-      final ox = sw - fw, oy = (sh - fh) / 2;
+      final ox = 0.0, oy = (sh - fh) / 2;
       Rect place(Rect r) => Rect.fromLTWH(ox + r.left * fw, oy + r.top * fh, r.width * fw, r.height * fh);
       Offset pt(Offset p) => Offset(ox + p.dx * fw, oy + p.dy * fh);
 
-      final kick = _kick.clamp(-0.5, 2.0);
+      final rc = _recoils[w.id]!;
+      // wide phones crop the frame's bottom, where the hands work: hold the gun
+      // higher while reloading so the magazine change is in view
+      final rt = c.reloading ? c.reloadProgress : 0.0;
+      final show = _ease(rt / 0.15) * (1 - _ease((rt - 0.84) / 0.16)) * math.max(0.0, (oy + fh * (w.id == 'sniper' ? 1.12 : (w.id == 'pistol' ? 1.17 : 1.24)) - sh));
+      final kick = _kick * (1 - 0.4 * _ads);
+      // working the pump / bolt after the shot tugs the gun
+      double tug(double at) => c.reloading ? 0 : math.exp(-math.pow((_sinceShot - at) / 0.055, 2).toDouble());
+      final work = w.id == 'shotgun' ? tug(.42) - tug(.60) * .7 : (w.boltAction ? tug(.50) - tug(.84) * .7 : 0.0);
       final breathe = math.sin(_t * 1.6) * 0.004 * sh;
-      final sx = (-_swayX * 0.025 * sw).clamp(-sw * 0.03, sw * 0.03);
-      final sy = (_swayY * 0.025 * sh).clamp(-sh * 0.03, sh * 0.03);
+      final sx = (-_swayX * 0.026 * sw).clamp(-sw * 0.05, sw * 0.05) * (1 - .6 * _ads);
+      final sy = (_swayY * 0.04 * sh).clamp(-sh * 0.06, sh * 0.06) * (1 - .6 * _ads);
       final pivot = pt(vm.pivot);
 
       // aim down sights: bring the muzzle toward the centre and up a little
@@ -227,16 +268,17 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final adsDy = -fh * 0.05 * _ads;
 
       final lift = rp.lift;
-      final dx = sx + adsDx - lift * fw * vm.reloadShift.dx + kick * w.recoilKick * sw * 0.25;
-      final dy = sy + breathe + adsDy - lift * fh * vm.reloadShift.dy + kick * w.recoilKick * sh * 0.9 + rp.jolt * fh + (1 - _raise) * fh * 0.6;
-      final rot = lift * vm.reloadCant - kick * w.recoilRot * 0.35;
-      final scale = 1 + kick * 0.02 + _ads * 0.04;
+      final dx = sx + adsDx - lift * fw * vm.reloadShift.dx;
+      final dy = sy + breathe + adsDy - lift * fh * vm.reloadShift.dy - kick * rc.up * fh + work * 0.022 * fh - show + rp.jolt * fh + (1 - _raise) * fh * 0.6;
+      final rot = lift * vm.reloadCant + rc.rot * (kick * 0.6 + _side * 0.6) + work * 0.03 + ((_swayZ * .055).clamp(-.17, .17) - (_swayX * .02).clamp(-.05, .05)) * (1 - .5 * _ads);
+      final scale = 1 + kick * rc.back + _ads * 0.04;
+      final scaleY = scale * (1 + kick * rc.climb);
 
       // muzzle on screen after the transform
       Offset tf(Offset p) {
-        final v = p - pivot;
+        final v = Offset((p.dx - pivot.dx) * scale, (p.dy - pivot.dy) * scaleY);
         final cs = math.cos(rot), sn = math.sin(rot);
-        return pivot + Offset(v.dx * cs - v.dy * sn, v.dx * sn + v.dy * cs) * scale + Offset(dx, dy);
+        return pivot + Offset(v.dx * cs - v.dy * sn, v.dx * sn + v.dy * cs) + Offset(dx, dy);
       }
 
       c.muzzle = tf(m0);
@@ -256,19 +298,14 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
       final seq = vm.reload;
       final rpT = c.reloadProgress;
       if (c.reloading && seq != null && rpT > 0 && rpT < 1) {
-        // the reload is a real 3D animation: play its frames, blending neighbours
-        final f = rpT * (seq.frames - 1);
-        final i0 = f.floor().clamp(0, seq.frames - 1);
-        final i1 = math.min(seq.frames - 1, i0 + 1);
-        final k = f - i0;
-        final r = place(seq.rect);
-        layers.add(Positioned.fromRect(rect: r, child: Image.asset(seq.frame(i0), fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true)));
-        if (k > 0.01) {
-          layers.add(Positioned.fromRect(
-            rect: r,
-            child: Opacity(opacity: k, child: Image.asset(seq.frame(i1), fit: BoxFit.fill, filterQuality: FilterQuality.high, gaplessPlayback: true)),
-          ));
-        }
+        // the reload is a real 3D animation: show one sharp frame at a time
+        // (cross-fading two of them would show the hand twice). Every frame has
+        // its own crop, so the image must be keyed to never lag behind its rect.
+        final i = seq.at(rpT);
+        layers.add(Positioned.fromRect(
+          rect: place(seq.list[i].rect),
+          child: Image.asset(seq.frame(i), key: ValueKey(i), fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+        ));
       } else {
         layers.add(img(vm.idle));
       }
@@ -305,7 +342,7 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
             transform: Matrix4.identity()
               ..translate(dx + pivot.dx, dy + pivot.dy)
               ..rotateZ(rot)
-              ..scale(scale)
+              ..scale(scale, scaleY)
               ..translate(-pivot.dx, -pivot.dy),
             child: Stack(clipBehavior: Clip.none, children: layers),
           ),

@@ -23,7 +23,7 @@ Read this first in every session. It is the full context of how this project was
   ceiling for realism. Agreed direction: **move to Unity** (AR Foundation, real-time 3D,
   Asset Store mocap FPS arms + weapons + realistic characters) — he said "I want to do
   everything you said". Keep the Firebase backend and admin dashboard as is.
-- Guns are free low-poly Quaternius models; hands are a free MIT WebXR hand model with a
+- Guns are free realistic CC0 models (see assets/weapons/CREDITS.txt); hands are a free MIT WebXR hand model with a
   leather-glove material. Real "1:1" reload needs a paid mocap FPS arms/weapons pack.
 - Hit detection in multiplayer (who got hit) = ML Kit pose on camera + GPS/compass cone +
   shirt colour. This is the biggest product risk — must be play-tested with 4–6 people.
@@ -34,7 +34,7 @@ Read this first in every session. It is the full context of how this project was
   room create/join, settings dialog, daily spin, store).
 - `lib/game_screen.dart` the AR game: CameraX preview, ML Kit pose → hit zones (head/body/arms/legs),
   shooting, lasers (`shot_fx.dart`), damage numbers + grenades (`fx.dart`), HUD, pause, results,
-  SOLO drills: `drones.dart` (drone with a gun) and `soldiers.dart` (Mixamo Vanguard sprites).
+  SOLO drills: `drones.dart` (drone with a gun) and `soldiers.dart` (Microsoft Rocketbox soldier sprites).
   SOLO targets stay on screen (anchor follows the camera with lag), start big/still and get
   smaller/faster per kill, shoot back with a telegraph, never instant death, HP regen.
 - `lib/weapon_view.dart` first-person weapon: idle sprite + **24-frame 3D reload animation**
@@ -70,10 +70,9 @@ Read this first in every session. It is the full context of how this project was
   several RTDB instances before thousands of simultaneous matches; move to Blaze plan.
 
 ## Assets & licences
-- Guns: Quaternius Ultimate Gun Pack (CC0). Hands: WebXR input profiles generic-hand (MIT).
+- Guns: OpenGameArt + Poly Haven (CC0). Hands: WebXR input profiles generic-hand (MIT).
 - Sounds: Free Firearm Sound Library (CC0), Kenney (CC0), synthesized hit sounds.
-- Soldier: Mixamo "Vanguard" (from three.js examples) — owner must download it with his own
-  free Mixamo/Adobe account before publishing (licence).
+- Soldiers: Microsoft Rocketbox (MIT, licence text ships in assets/soldier/CREDITS.txt). Menu scenes, covers: Poly Haven (CC0).
 - Fonts Rubik + Teko (OFL).
 
 ## Agreed plan (next steps)

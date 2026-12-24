@@ -12,6 +12,7 @@ const kHudGold = Color(0xFFFFC44D);
 
 TextStyle teko(double size, {Color color = kHudWhite, FontWeight w = FontWeight.w700}) => TextStyle(
       fontFamily: 'Teko',
+      fontFamilyFallback: const ['Rubik'],
       fontSize: size,
       fontWeight: w,
       color: color,
@@ -331,7 +332,8 @@ class _HudButtonState extends State<HudButton> {
             boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 8)],
           ),
           alignment: Alignment.center,
-          child: widget.child,
+          padding: const EdgeInsets.all(5),
+          child: FittedBox(fit: BoxFit.scaleDown, child: widget.child),
         ),
       ),
     );

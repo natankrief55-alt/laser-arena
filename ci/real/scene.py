@@ -1,0 +1,56 @@
+# Menu pictures: posed soldiers and props inside photographed places.
+import sys, os; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+A_ = sys.argv[sys.argv.index('--') + 1:]; WHAT, OUTF, PW, N_ = A_[0], os.path.abspath(A_[1]), int(A_[2]), int(A_[3])
+sys.argv = ['x', '--', os.path.dirname(HERE), OUTF, '1', '100']
+os.environ.setdefault('REAL', HERE)
+src = open(HERE + '/../soldier/soldier3d.py', encoding='utf8').read().split('# ---- look')[0]
+MEN = {}
+for who in ('03', '01', '04') if WHAT not in ('home', 'drones') else ('03',):
+    os.environ['WHO'] = who; ns = {'__name__': 'x', '__file__': HERE + '/../soldier/soldier3d.py'}; exec(src.replace("bpy.ops.wm.read_factory_settings(use_empty=True)", "pass" if MEN else "bpy.ops.wm.read_factory_settings(use_empty=True)"), ns); MEN[who] = ns
+import bpy, math; sc = bpy.context.scene; AIM, mk, V, M, Q = (MEN['03'][k] for k in ('AIM', 'mk', 'V', 'M', 'Q'))
+def pose(p, who='03'): global CUR; CUR = MEN[who]; CUR['pose'](p)
+CUR = MEN['03']; upd = CUR['upd']
+import kit
+from kit import *
+KR = kit.R
+rad = math.radians
+def stamp(at, yaw=0):
+    """Freezes the current pose and stands it at [at], turned by [yaw]."""
+    upd(); dg = bpy.context.evaluated_depsgraph_get(); T = M.Translation(V(at)) @ M.Rotation(rad(yaw), 4, 'Z'); out = []
+    for o in CUR['skin'] + list(CUR['GUN'].children):
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); n = bpy.data.objects.new('s', me); n.matrix_world = T @ o.matrix_world; sc.collection.objects.link(n); out.append(n)
+    return out
+def done():
+    for m in MEN.values():
+        for o in m['skin'] + list(m['GUN'].children): o.hide_render = True
+def camera(loc, at, lens, fstop=0, focus=None, w=900, h=700):
+    c = bpy.data.cameras.new('c'); o = bpy.data.objects.new('c', c); sc.collection.objects.link(o); sc.camera = o; o.location = loc; o.rotation_euler = (V(at) - V(loc)).to_track_quat('-Z', 'Y').to_euler(); c.lens = lens
+    if fstop: c.dof.use_dof = True; c.dof.aperture_fstop = fstop; c.dof.focus_distance = focus or (V(at) - V(loc)).length
+    cycles(sc, N_, PW, int(PW * h / w), False)
+def floor(): bpy.ops.mesh.primitive_plane_add(size=40); bpy.context.object.is_shadow_catcher = True
+def props(name, loc, yaw=0, k=1):
+    ob = prop(name); lo = min((o.matrix_world @ V(c)).z for o in ob for c in o.bound_box); cx = sum((V(c)).x for o in ob for c in o.bound_box) / (8 * len(ob)); cy = sum((V(c)).y for o in ob for c in o.bound_box) / (8 * len(ob)); g = group(ob)
+    for o in ob: o.data.transform(M.Translation((-cx, -cy, -lo)))
+    g.location = loc; g.rotation_euler.z = rad(yaw); g.scale = (k,) * 3; return g
+def haze(d, col=(.7, .8, 1), size=30):  # dust in the air makes light visible
+    bpy.ops.mesh.primitive_cube_add(size=size); o = bpy.context.object; m = bpy.data.materials.new('h'); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear(); a = nt.nodes.new('ShaderNodeOutputMaterial'); v = nt.nodes.new('ShaderNodeVolumePrincipled'); v.inputs['Density'].default_value = d; v.inputs['Color'].default_value = (*col, 1); nt.links.new(v.outputs[0], a.inputs['Volume']); o.data.materials.append(m); return o
+READY = mk(gpitch=-24, bz=-.16, lean=5, nod=0, hyaw=-24)
+if WHAT == 'solo':
+    pose(AIM); stamp((0, 0, 0)); done(); floor(); props('concrete_road_barrier', (.05, .75, 0), 4); props('wooden_military_crate', (-1.5, .3, 0), 24)
+    hdri(KR + '/h/burnt.hdr', 1.1, 200); area((-2.5, -2.5, 3), (0, 0, 1.2), 260, 1, (1, .55, .25)); area((2.6, 2.2, 2.6), (0, 0, 1.3), 90, 1.4, (.8, .9, 1)); camera((.4, 3.5, 1.35), (-.05, 0, 1.2), 42, 2.4, 3.4)
+elif WHAT == 'ffa':
+    pose(AIM, '01'); stamp((0, 0, 0)); done(); floor(); hdri(KR + '/h/garage.hdr', .5, 90); area((1.6, -2.2, 2.6), (0, 0, 1.4), 330, .8, (1, .25, .18)); area((-2.2, 1.8, 2.2), (0, 0, 1.4), 70, 1.2, (.85, .92, 1)); camera((-.3, 2.6, 1.5), (-.06, 0, 1.38), 42, 2.0, 2.3)
+elif WHAT == 'teams':
+    for i, (x, y, yaw, p, who) in enumerate(((-.80, .3, 26, READY, '03'), (-1.62, -.7, 14, AIM, '01'), (.80, .3, -30, READY, '04'), (1.62, -.7, -12, AIM, '03'))): pose(p, who); stamp((x, y, 0), yaw)
+    done(); floor(); hdri(KR + '/h/depot.hdr', .55, 20); area((-3.6, -1.4, 2.8), (-1.3, 0, 1.2), 420, 1, (.12, .4, 1)); area((3.6, -1.4, 2.8), (1.3, 0, 1.2), 420, 1, (1, .13, .1)); area((0, 4.5, 3), (0, 0, 1.2), 160, 2, (.95, .97, 1)); camera((0, 4.9, 1.4), (0, 0, 1.12), 42, 2.8, 4.8)
+elif WHAT == 'splash':
+    pose(READY); stamp((.0, 0, 0)); pose(AIM, '01'); stamp((-1.5, -1.3, 0), 10); pose(READY, '04'); stamp((1.5, -1.5, 0), -16); done(); floor(); hdri(KR + '/h/depot.hdr', .35, 20); area((-2.5, -3.5, 3.4), (0, 0, 1.2), 700, 1, (.55, .75, 1)); area((3, -3, 3), (0, 0, 1.2), 380, 1, (1, .6, .3)); area((-1.5, 4, 2.6), (0, 0, 1.3), 60, 2, (.9, .95, 1)); camera((0, 4.4, 1.2), (0, 0, 1.2), 40, 2.8, 4.3, 2400, 1080)
+elif WHAT == 'drones':
+    done(); floor(); ds = open(os.environ['DRONES'], encoding='utf8').read().split("w = bpy.data.worlds.new")[0].replace("bpy.ops.wm.read_factory_settings(use_empty=True)", "pass")
+    for kind, at, yaw, k in (('quad', (-.05, .2, 1.75), 158, .52), ('quad', (1.5, -2.6, 2.3), 200, .52)):
+        sys.argv = ['x', '--', kind, OUTF, '1']; ns = {}; exec(ds, ns); ns['root'].location = at; ns['root'].rotation_euler = (.06, 0, rad(yaw)); ns['root'].scale = (k,) * 3
+    hdri(KR + '/h/burnt.hdr', .9, 200); area((-2.5, 1.5, 3.4), (0, 0, 1.7), 240, 1, (1, .85, .7)); area((2, -2.5, 3.2), (0, 0, 1.7), 320, 1, (.7, .85, 1)); camera((0, 3.4, 1.35), (0, 0, 1.66), 40, 2.8, 3.2)
+elif WHAT == 'home':
+    done(); floor(); props('concrete_road_barrier_02', (-3.1, -1.4, 0), 24); props('old_military_crate', (2.9, -.9, 0), -28); props('wooden_military_crate', (3.0, -1.9, 0), 12); props('metal_jerrycan_green' if os.path.exists(KR + '/m/metal_jerrycan_green') else 'ammo_box', (2.05, -.3, 0), 30)
+    hdri(KR + '/h/depot.hdr', .5, 20); area((-1.5, -5, 4.5), (0, 0, 0), 500, 2, (.6, .78, 1)); camera((0, 5.2, 1.5), (0, 0, 1.25), 30, 1.8, 3.6, 2400, 1080)
+sc.render.filepath = OUTF; sc.render.image_settings.file_format = 'PNG'; bpy.ops.render.render(write_still=True); print('SCENE', WHAT)

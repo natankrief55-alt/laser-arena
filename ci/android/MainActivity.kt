@@ -5,9 +5,46 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "laser_arena/focus").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "granted" -> result.success(Focus.granted(this))
+                "wanted" -> result.success(Focus.wanted(this))
+                "set" -> { Focus.setWanted(this, call.arguments == true); result.success(null) }
+                "ask" -> { Focus.ask(this); result.success(null) }
+                "cameraFov" -> result.success(cameraFov())
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** Horizontal field of view of the main back camera, degrees. */
+    private fun cameraFov(): Double? = try {
+        val m = getSystemService(CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        val c = m.cameraIdList.map { m.getCameraCharacteristics(it) }
+            .first { it.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK }
+        val size = c.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!
+        val f = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first()
+        Math.toDegrees(2 * Math.atan(size.width / 2.0 / f))
+    } catch (e: Exception) { null }
+
+    override fun onStart() {
+        super.onStart()
+        Focus.stop(this) // in case the last session crashed
+        Focus.start(this)
+    }
+
+    override fun onStop() {
+        Focus.stop(this)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val f = File(filesDir, "crash.txt")

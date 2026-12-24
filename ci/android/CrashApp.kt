@@ -11,6 +11,7 @@ class CrashApp : Application() {
             try {
                 File(filesDir, "crash.txt").writeText(android.util.Log.getStackTraceString(e))
             } catch (_: Throwable) {}
+            Focus.stop(this)
             previous?.uncaughtException(t, e)
         }
         super.onCreate()

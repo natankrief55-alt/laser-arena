@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firebase_config.dart';
+import 'i18n.dart';
 import 'remote_config.dart';
 import 'weapons.dart';
 
@@ -50,12 +51,12 @@ enum GameMode { hits, hp }
 
 extension GameModeInfo on GameMode {
   String get title => switch (this) {
-        GameMode.hits => 'פגיעות',
-        GameMode.hp => 'חיים ונזק',
+        GameMode.hits => t('hits_mode'),
+        GameMode.hp => t('hp_mode'),
       };
   String goal(int target) => switch (this) {
-        GameMode.hits => 'הראשון שפוגע $target פעמים מנצח',
-        GameMode.hp => '100 חיים, נזק לפי ראש/גוף/רגל. הראשון ל-$target חיסולים מנצח',
+        GameMode.hits => t('goal_hits', [target]),
+        GameMode.hp => t('goal_hp', [target]),
       };
 }
 
@@ -94,7 +95,7 @@ class PlayerState {
 
   factory PlayerState.fromMap(String id, Map m) => PlayerState(
         id: id,
-        name: (m['name'] ?? 'שחקן').toString(),
+        name: (m['name'] ?? t('player')).toString(),
         color: ((m['color'] ?? 0) as num).toInt().clamp(0, shirtColors.length - 1),
         team: m['team'] == 'B' ? 'B' : 'A',
         hp: ((m['hp'] ?? 100) as num).toDouble(),

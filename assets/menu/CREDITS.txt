@@ -1,0 +1,2 @@
+Places and props: Poly Haven (polyhaven.com), CC0 1.0. Soldiers: Microsoft Rocketbox, MIT License.
+Rendered in Blender with ci/real/scene.py.

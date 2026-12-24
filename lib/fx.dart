@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'hud.dart';
+import 'world.dart';
 
 /// Rough camera field of view in landscape, used to pin world directions
 /// (compass bearing + elevation) to screen points.
@@ -25,10 +26,15 @@ class Grenade {
   final double dist; // metres
   final DateTime thrownAt;
   final int seed;
+  final Throw? path; // SOLO: its way through the room
+  final bool air; // bursts on arrival, up in the air
   bool exploded = false;
-  Grenade({required this.bearing, required this.elev, required this.dist, required this.seed}) : thrownAt = DateTime.now();
+  Grenade({required this.bearing, required this.elev, required this.dist, required this.seed, this.path, this.air = false}) : thrownAt = DateTime.now();
 
-  static const pinMs = 260, flightMs = 900, fuseMs = 1500, boomMs = 1700;
+  // the pin is out while aiming; it goes off about 2.4 s after letting go
+  static const pinMs = 0, boomMs = 1700;
+  int get flightMs => air ? 2000 : 1000;
+  int get fuseMs => air ? 1 : 1400;
 
   double get ms => DateTime.now().difference(thrownAt).inMilliseconds.toDouble();
 
@@ -51,11 +57,16 @@ class Grenade {
 class GrenadePainter extends CustomPainter {
   final Grenade g;
   final double heading, pitch;
-  GrenadePainter(this.g, this.heading, this.pitch);
+  final WorldView? view; // SOLO: the bearing is a direction in the room
+  GrenadePainter(this.g, this.heading, this.pitch, {this.view});
+
+  /// Multiplayer: the way across the screen to [land].
+  static Offset arc(Size size, Offset land, double t) => Offset.lerp(Offset(size.width * 0.78, size.height * 1.02), land, t)! - Offset(0, math.sin(t * math.pi) * size.height * 0.45);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final land = worldToScreen(size, g.bearing, g.elev, heading, pitch);
+    final v = view;
+    final land = v == null ? worldToScreen(size, g.bearing, g.elev, heading, pitch) : v.project(g.bearing, g.elev) ?? size.center(Offset.zero) + v.toward(g.bearing, g.elev) * size.width;
     final scale = (10 / g.dist).clamp(0.45, 1.6);
     switch (g.phase) {
       case GrenadePhase.pin:
@@ -63,8 +74,12 @@ class GrenadePainter extends CustomPainter {
         return;
       case GrenadePhase.flight:
         final t = g.flightT;
-        final start = Offset(size.width * 0.78, size.height * 1.02);
-        final p = Offset.lerp(start, land, t)! - Offset(0, math.sin(t * math.pi) * size.height * 0.45);
+        if (g.path case final way? when v != null) {
+          final at = way.at(t), q = v.point(at);
+          if (q != null) _drawGrenade(canvas, q, math.min(size.height * .09, v.pixels(.065, at.length)), t * 14);
+          return;
+        }
+        final p = arc(size, land, t);
         final r = size.height * (0.05 * (1 - t) + 0.012 * scale * t);
         _drawGrenade(canvas, p, r, t * 14);
         return;
@@ -326,7 +341,7 @@ class VBar extends StatelessWidget {
     }
     final text = Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, textDirection: TextDirection.ltr, children: [
       Text(label, style: teko(20, color: color == kHudWhite ? kHudWhite : color).copyWith(height: 1, fontStyle: FontStyle.italic, shadows: shadow)),
-      if (sub != null) Text(sub!, style: teko(12, color: kHudDim, w: FontWeight.w500).copyWith(height: 1.3, shadows: shadow)),
+      if (sub != null) Text(sub!, textDirection: TextDirection.ltr, style: teko(12, color: kHudDim, w: FontWeight.w500).copyWith(height: 1.3, shadows: shadow)),
     ]);
     return Column(
       crossAxisAlignment: alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,

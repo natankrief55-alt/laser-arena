@@ -29,14 +29,16 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sfx/
+    - assets/music/
     - assets/weapons/
     - assets/fx/
+    - assets/drones/
     - assets/anim/pistol/
     - assets/anim/rifle/
     - assets/anim/shotgun/
     - assets/anim/sniper/
-    - assets/soldier/idle/
-    - assets/soldier/walk/
+    - assets/soldier/
+    - assets/menu/
   fonts:
     - family: Rubik
       fonts:

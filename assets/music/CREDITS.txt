@@ -1,0 +1,6 @@
+battle.ogg: built by ci/reload/ambience.py from this game's own CC0 gunshots and explosions, plus "Muffled Distant Explosion" (NenadSimic, CC0).
+music_menu.ogg: "Epic Main Menu Theme ~ Loop" (Cleyton Kauffman, CC0).
+music_pursuit.ogg: "Determined Pursuit" (Emma_MA, CC0).
+All from opengameart.org.
+training.ogg: "Boss Battle Music" (Juhani Junkala / SubspaceAudio, CC0, opengameart.org). enemy_laser.wav: synthesized.
+tension.ogg: synthesized for this game (ci/sound/mix.py).

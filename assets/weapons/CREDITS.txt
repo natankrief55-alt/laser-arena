@@ -1,7 +1,8 @@
-Weapon models: "Ultimate Gun Pack" by Quaternius (quaternius.com), CC0 1.0.
-Arms: "WRAD ARMS" by wriks (github.com/wwwriks/wrad-arms), CC0 1.0.
-Rendered with Blender (scripts: ci/pose_render.py, ci/pose.json, ci/gun_profile.py).
+Weapons (menus and first person):
+  M4: "M4A1" from OpenGameArt (3dmodelscc0), CC0 1.0.
+  R-870: "Remington 870" from OpenGameArt, CC0 1.0.
+  P-17: "Service Pistol", AWR: "Bolt Action Rifle 7.62" by Poly Haven (polyhaven.com), CC0 1.0.
+Hands: WebXR input profiles generic-hand, MIT.
+Rendered with Blender (scripts: ci/real, ci/reload).
 Gunshot sounds: "The Free Firearm Sound Library" (opengameart.org), CC0 1.0.
 Fonts: Rubik and Teko, SIL Open Font License (assets/fonts/OFL-*.txt).
-
-Reload pose renders (*_r1..r3.png): rendered from the same CC0 Quaternius models.
