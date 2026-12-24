@@ -59,7 +59,24 @@ class SeasonBanner extends StatelessWidget {
                   border: Border.all(color: _acid.withValues(alpha: .55)),
                 ),
                 child: Row(textDirection: TextDirection.ltr, children: [
-                  SizedBox(width: 62, child: Image.asset('assets/weapons/thumb_venom.png', fit: BoxFit.contain)),
+                  // the season's gun, lit from behind and larger than its frame
+                  SizedBox(
+                    width: 86,
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(gradient: RadialGradient(radius: .9, colors: [Color(0xB08CFF2E), Color(0x338CFF2E), Color(0x008CFF2E)], stops: [0, .5, 1])),
+                      child: OverflowBox(
+                        maxWidth: 112,
+                        maxHeight: 60,
+                        child: Transform.rotate(
+                          angle: -.28,
+                          child: ColorFiltered(
+                            colorFilter: const ColorFilter.matrix([1.7, 0, 0, 0, 12, 0, 1.7, 0, 0, 16, 0, 0, 1.7, 0, 12, 0, 0, 0, 1, 0]),
+                            child: Image.asset('assets/weapons/thumb_venom.png', width: 112, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [

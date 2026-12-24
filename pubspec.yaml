@@ -41,6 +41,14 @@ flutter:
     - assets/anim/storm/
     - assets/anim/void/
     - assets/anim/venom/
+    - assets/turn/rifle/
+    - assets/turn/pistol/
+    - assets/turn/shotgun/
+    - assets/turn/sniper/
+    - assets/turn/phoenix/
+    - assets/turn/storm/
+    - assets/turn/void/
+    - assets/turn/venom/
     - assets/gear/
     - assets/soldier/
     - assets/menu/

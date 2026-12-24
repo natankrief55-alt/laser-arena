@@ -73,7 +73,7 @@ class Sfx {
   void play(String name, {double volume = 1.0, double pan = 0}) {
     final ready = _loaded[name];
     if (ready != null) {
-      _replay(ready, (volume * Settings.volume).clamp(0.0, 1.0), pan);
+      _replay(ready, (volume * Settings.effects).clamp(0.0, 1.0), pan);
       return;
     }
     final pool = _shots[name];
@@ -81,13 +81,13 @@ class Sfx {
       // never the same take twice in a row
       final at = ((_shotAt[name] ?? 0) + 1 + _rng.nextInt(2)) % pool.length;
       _shotAt[name] = at;
-      _replay(pool[at], (volume * Settings.volume).clamp(0.0, 1.0), pan);
+      _replay(pool[at], (volume * Settings.effects).clamp(0.0, 1.0), pan);
       return;
     }
     final file = name;
     final p = _players[_next];
     _next = (_next + 1) % _players.length;
-    p.play(AssetSource('sfx/$file.wav'), volume: (volume * Settings.volume).clamp(0.0, 1.0), balance: pan, mode: PlayerMode.lowLatency).catchError((_) {});
+    p.play(AssetSource('sfx/$file.wav'), volume: (volume * Settings.effects).clamp(0.0, 1.0), balance: pan, mode: PlayerMode.lowLatency).catchError((_) {});
   }
 
   Future<void> dispose() async {
@@ -109,7 +109,7 @@ class LoopSound {
 
   Future<void> set(double volume, {double pan = 0, double rate = 1}) async {
     if (_busy || _dead) return;
-    final v = (volume * Settings.volume).clamp(0.0, 1.0);
+    final v = (volume * Settings.effects).clamp(0.0, 1.0);
     if (v < .01 && !_on) return;
     if (_on && (v - _v).abs() < .015 && (pan - _pan).abs() < .05 && (rate - _rate).abs() < .015) return;
     _busy = true;

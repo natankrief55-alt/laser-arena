@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'focus_mode.dart';
+import 'alive.dart';
 import 'game_screen.dart';
 import 'gear.dart';
 import 'bgm.dart';
@@ -19,8 +19,11 @@ import 'room_screen.dart';
 import 'season.dart';
 import 'season_screen.dart';
 import 'settings.dart';
+import 'settings_screen.dart';
 import 'signature.dart';
 import 'store_screen.dart';
+import 'token.dart';
+import 'turn_gun.dart';
 import 'ui.dart';
 import 'wallet.dart';
 import 'weapons.dart';
@@ -58,7 +61,9 @@ class _HomeScreenState extends State<HomeScreen> {
       await Season.load(); // gives rewards, so the wallet comes first
       if (mounted) setState(() {});
       final p = await SharedPreferences.getInstance();
+      final gift = _dailyGift(p); // also without a network
       await RC.start(name: p.getString('name') ?? '', coins: Wallet.coins.value);
+      await gift;
       if (RC.pendingGrant > 0) {
         await Wallet.addCoins(RC.pendingGrant);
         final n = RC.pendingGrant;
@@ -75,6 +80,15 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       if (_name.isEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _settings(first: true));
     });
+  }
+
+  /// The day's free spin comes by itself, once, the first time the lobby opens.
+  Future<void> _dailyGift(SharedPreferences p) async {
+    final n = DateTime.now(), day = '${n.year}-${n.month}-${n.day}';
+    if (!mounted || (p.getString('name') ?? '').isEmpty || !Wallet.canSpin || p.getString('giftShown') == day) return;
+    if (_sub != _Sub.none || ModalRoute.of(context)?.isCurrent != true) return;
+    await p.setString('giftShown', day);
+    await _spin();
   }
 
   void _rc() {
@@ -270,10 +284,25 @@ class _HomeScreenState extends State<HomeScreen> {
   // ------------------------------------------------------------------ settings
 
   void _settings({bool first = false}) {
+    if (!first) {
+      Navigator.of(context)
+          .push(MaterialPageRoute(
+              builder: (_) => SettingsScreen(
+                    name: _name,
+                    color: _color,
+                    onProfile: (n, c) {
+                      _name = n;
+                      _color = c;
+                      _saveProfile();
+                    },
+                  )))
+          .then((_) => mounted ? setState(() {}) : null);
+      return;
+    }
     final nameCtl = TextEditingController(text: _name);
     showDialog(
       context: context,
-      barrierDismissible: !first,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
         return Dialog(
           backgroundColor: kPanel,
@@ -284,7 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(first ? t('welcome') : t('settings'), style: title(32 * Lang.k)),
+                Text(t('welcome'), style: title(32 * Lang.k)),
                 const SizedBox(height: 8),
                 Tap(
                   onTap: () => pickLanguage(ctx).then((_) {
@@ -331,84 +360,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                 ]),
-                if (!first) ...[
-                  const SizedBox(height: 14),
-                  Text(t('laser_color'), style: rubik(13, color: Colors.white60)),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 8, runSpacing: 6, children: [
-                    for (var i = 0; i < Settings.laserColors.length; i++)
-                      if (i < Settings.seasonLaser || Wallet.owns('laser$i')) Tap(
-                        onTap: Wallet.owns('laser$i') ? () => set(() => Settings.laser = i) : null,
-                        child: Opacity(
-                          opacity: Wallet.owns('laser$i') ? 1 : 0.35,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0x33000000),
-                              border: Border.all(color: Settings.laser == i ? Settings.laserColors[i] : Colors.white12, width: 2),
-                            ),
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              Container(width: 18, height: 4, color: Settings.laserColors[i]),
-                              const SizedBox(width: 6),
-                              Text(Settings.laserNames[i], style: rubik(12)),
-                              if (!Wallet.owns('laser$i')) const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.lock, size: 12, color: Colors.white54)),
-                            ]),
-                          ),
-                        ),
-                      ),
-                  ]),
-                  if (StylePicker.any) ...[
-                    const SizedBox(height: 12),
-                    Text(t('my_style'), style: rubik(13, color: Colors.white60)),
-                    const SizedBox(height: 6),
-                    StylePicker(onChange: () => set(() {})),
-                  ],
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(t('focus_mode'), style: rubik(15)),
-                    subtitle: Text(t('focus_short'), style: rubik(11, color: Colors.white60, w: FontWeight.w400)),
-                    value: FocusMode.active,
-                    onChanged: (v) async {
-                      Tap.click();
-                      await FocusMode.set(v);
-                      if (ctx.mounted) set(() {});
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(t('vibration'), style: rubik(15)),
-                    value: Settings.vibration,
-                    onChanged: (v) => set(() => Settings.vibration = v),
-                  ),
-                  for (final (key, on, level, put, putLevel) in [
-                    ('music', Settings.music, Settings.musicLevel, (bool v) => Settings.music = v, (double v) => Settings.musicLevel = v),
-                    ('ambience', Settings.ambience, Settings.ambienceLevel, (bool v) => Settings.ambience = v, (double v) => Settings.ambienceLevel = v),
-                  ])
-                    SoundRow(
-                      label: t(key),
-                      on: on,
-                      level: level,
-                      onSwitch: (v) {
-                        set(() => put(v));
-                        Bgm.instance.refresh();
-                      },
-                      onLevel: (v) {
-                        set(() => putLevel(v));
-                        Bgm.instance.refresh();
-                      },
-                    ),
-                  Row(children: [
-                    Text(t('volume'), style: rubik(15)),
-                    Expanded(child: Slider(value: Settings.volume, onChanged: (v) {
-                      set(() => Settings.volume = v);
-                      Bgm.instance.refresh();
-                    })),
-                  ]),
-                ],
                 const SizedBox(height: 10),
                 SlantButton(
-                  label: first ? t('lets_go') : t('save'),
+                  label: t('lets_go'),
                   color: kGo,
                   onTap: () {
                     final n = nameCtl.text.trim();
@@ -441,6 +395,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         backgroundColor: kNavyDark,
         body: ArenaBackground(
+          pages: _pages,
           dim: _tab == 0 && _sub == _Sub.none ? 0 : .5,
           child: Padding(
             padding: EdgeInsets.fromLTRB(16 + pad.left, 8 + pad.top, 16 + pad.right, 10),
@@ -509,13 +464,13 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (i == 3) Container(padding: const EdgeInsets.symmetric(horizontal: 4), color: kMint, child: Text(t('sale'), style: teko(9 * Lang.k, color: Colors.black))),
-                Text(tabs[i], style: teko(17 * Lang.k, color: _tab == i ? Colors.white : Colors.white54).copyWith(letterSpacing: 1)),
-                Container(height: 2, width: 26, color: _tab == i ? kMint : Colors.transparent),
+                Badge2(on: i == 1 && Loadout.fresh.isNotEmpty, child: Text(tabs[i], style: teko(17 * Lang.k, color: _tab == i ? Colors.white : Colors.white54).copyWith(letterSpacing: 1))),
+                AnimatedContainer(duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic, height: 2, width: _tab == i ? 34 : 0, color: kMint),
               ]),
             ),
           ),
         const Spacer(),
-        BarIcon(icon: Icons.card_giftcard, color: const Color(0xFFFFC83D), onTap: _spin),
+        Badge2(on: Wallet.canSpin, child: BarIcon(icon: Icons.card_giftcard, color: const Color(0xFFFFC83D), onTap: _spin)),
         const SizedBox(width: 6),
         CoinChip(onAdd: () => _go(3)),
         const SizedBox(width: 6),
@@ -545,29 +500,32 @@ class _HomeScreenState extends State<HomeScreen> {
   // ------------------------------------------------------------------ home
 
   Widget _home() {
-    final w = weapons[Loadout.selected];
+    final i = Loadout.selected, w = Loadout.gun(i), rare = Loadout.wornOn(i);
     return LayoutBuilder(builder: (context, box) {
       return Stack(children: [
         Positioned(
           left: 0,
           top: 4,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(w.code, textDirection: TextDirection.ltr, style: title(46)),
-            Text(w.name, style: rubik(14, color: Colors.white70)),
-          ]),
+          child: SlideIn(
+            from: const Offset(-60, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(w.code, textDirection: TextDirection.ltr, style: title(46, color: rare?.color ?? Colors.white)),
+              Text(w.name, style: rubik(14, color: Colors.white70)),
+            ]),
+          ),
         ),
         Positioned(
-          left: box.maxWidth * 0.12,
-          right: box.maxWidth * 0.22,
-          top: box.maxHeight * 0.06,
-          bottom: box.maxHeight * 0.12,
-          child: _FloatingGun(asset: w.thumb),
+          left: box.maxWidth * .08,
+          right: box.maxWidth * .23,
+          top: box.maxHeight * .04,
+          bottom: box.maxHeight * .08,
+          child: TurnGun(w, onHold: () => InspectScreen.open(context, w, rare: rare)),
         ),
         // player card
         Positioned(
           right: 0,
           top: 6,
-          child: Tap(
+          child: SlideIn(from: const Offset(60, 0), child: Tap(
             onTap: () => _settings(),
             child: Column(children: [
               Container(
@@ -585,26 +543,26 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(_name.isEmpty ? t('operator') : _name, style: title(22)),
               Text(t('shirt', [shirtColors[_color].name]), style: rubik(11, color: kMint, w: FontWeight.w400)),
             ]),
-          ),
+          )),
         ),
         Positioned(
           left: 0,
           bottom: 0,
-          child: Row(children: [
-            const Icon(Icons.shield_outlined, color: kMint, size: 26),
+          child: SlideIn(from: const Offset(-60, 0), ms: 560, child: Row(children: [
+            Icon(Icons.shield_outlined, color: rare?.color ?? kMint, size: 26),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(t(_rarity[Loadout.selected]), style: teko(12 * Lang.k, color: _rarityColor[Loadout.selected], w: FontWeight.w500)),
-              Text(t('factory'), style: title(26 * Lang.k)),
+              Text(rare == null ? t(_rarity[i]) : t('level_n', [Wallet.level(rare)]), style: teko(12 * Lang.k, color: rare?.color ?? _rarityColor[i], w: FontWeight.w500)),
+              Text(rare?.title ?? t('factory'), style: title(26 * Lang.k)),
             ]),
-          ]),
+          ])),
         ),
-        Positioned(right: 0, bottom: 66, width: 230, child: SeasonBanner(onTap: _season)),
+        Positioned(right: 0, bottom: 66, width: 230, child: SlideIn(from: const Offset(80, 0), ms: 560, child: SeasonBanner(onTap: _season))),
         Positioned(
           right: 0,
           bottom: 0,
           width: 230,
-          child: SlantButton(label: t('play'), color: kGo, height: 56, fontSize: 34, onTap: () => setState(() => _sub = _Sub.modes)),
+          child: SlideIn(from: const Offset(80, 0), ms: 680, child: Shine(strength: .38, child: SlantButton(label: t('play'), color: kGo, height: 56, fontSize: 34, onTap: () => setState(() => _sub = _Sub.modes)))),
         ),
       ]);
     });
@@ -635,6 +593,7 @@ class _HomeScreenState extends State<HomeScreen> {
               sub: t('ffa_sub'),
               colors: const [Color(0xFFB23A34), Color(0xFF7A1F3E)],
               image: 'assets/menu/ffa.webp',
+              delay: .5,
               onTap: () => setState(() {
                 _teams = false;
                 _sub = _Sub.room;
@@ -648,6 +607,7 @@ class _HomeScreenState extends State<HomeScreen> {
               sub: t('teams_sub'),
               colors: const [Color(0xFF3E6FA8), Color(0xFF241B5E)],
               image: 'assets/menu/teams.webp',
+              delay: 1,
               onTap: () => setState(() {
                 _teams = true;
                 _sub = _Sub.room;
@@ -751,7 +711,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text(w.name, style: rubik(13, color: Colors.white70)),
                 ]),
               ),
-              Positioned.fill(top: 20, child: Padding(padding: const EdgeInsets.all(10), child: _FloatingGun(asset: w.thumb))),
+              Positioned.fill(top: 14, child: TurnGun(w, onHold: () => InspectScreen.open(context, w, rare: worn))),
             ]),
           ),
           SizedBox(
@@ -810,6 +770,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   _shelf = StoreSection.guns;
                   return _go(3);
                 }
+                await Loadout.see(s);
                 await Loadout.wear(s.weaponIndex, s);
                 await Loadout.save(s.weaponIndex);
                 setState(() {});
@@ -822,6 +783,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   selected: worn == s,
                   child: Stack(children: [
                     Positioned.fill(child: Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 18), child: Image.asset(s.at(1).thumb, fit: BoxFit.contain))),
+                    if (Loadout.fresh.contains(s)) Positioned(left: 0, top: 0, child: Tag(t('new_tag'))),
                     Positioned(
                       left: 6,
                       right: 6,
@@ -867,49 +829,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ------------------------------------------------------------------ daily spin
 
-  void _spin() {
-    showDialog(context: context, builder: (_) => const _SpinDialog()).then((_) => setState(() {}));
-  }
-}
-
-/// Rendered gun gently floating, for the menus.
-class _FloatingGun extends StatefulWidget {
-  final String asset;
-  const _FloatingGun({required this.asset});
-
-  @override
-  State<_FloatingGun> createState() => _FloatingGunState();
-}
-
-class _FloatingGunState extends State<_FloatingGun> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _c,
-      builder: (_, child) {
-        final t = _c.value * math.pi * 2;
-        return Transform.translate(
-          offset: Offset(math.cos(t) * 1.5, math.sin(t) * 2.5),
-          child: Transform.rotate(angle: math.sin(t) * 0.004, child: child),
-        );
-      },
-      child: Stack(alignment: Alignment.center, children: [
-        Container(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(colors: [Color(0x40DCE6F0), Color(0x00000000)], radius: 0.7),
-          ),
-        ),
-        Image.asset(widget.asset, fit: BoxFit.contain),
-      ]),
-    );
+  Future<void> _spin() async {
+    await showDialog(context: context, builder: (_) => const _SpinDialog());
+    if (mounted) setState(() {});
   }
 }
 
@@ -918,13 +840,14 @@ class _ModeCard extends StatelessWidget {
   final List<Color> colors;
   final String image;
   final VoidCallback onTap;
-  const _ModeCard({required this.label, required this.sub, required this.colors, required this.image, required this.onTap});
+  final double delay;
+  const _ModeCard({required this.label, required this.sub, required this.colors, required this.image, required this.onTap, this.delay = 0});
 
   @override
   Widget build(BuildContext context) {
     return Tap(
       onTap: onTap,
-      child: GlossCard(colors: colors, image: image, child: CardLabel(label, sub: sub)),
+      child: SlideIn(from: const Offset(0, 40), ms: 380 + (delay * 300).round(), child: Shine(delay: delay, strength: .2, child: GlossCard(colors: colors, image: image, child: CardLabel(label, sub: sub)))),
     );
   }
 }
@@ -1061,6 +984,28 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
   ];
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3600));
   double _from = 0, _to = 0;
+  int _peg = 0; // the last peg that passed the pointer
+
+  double get _angle => _from + (_to - _from) * Curves.easeOutQuart.transform(_c.value);
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addListener(() {
+      final n = (_angle / (math.pi / 4)).floor();
+      if (n == _peg) return;
+      _peg = n;
+      Tap.click();
+      if (_c.value > .3) Buzz.click();
+    });
+  }
+
+  /// Turned with the wheel, but drawn as the real things and not as words.
+  Widget _slice((String, int, String?) p) => switch (p.$3) {
+        'laser' => const SizedBox(width: 50, height: 40, child: PrizePicture(Prize(PrizeKind.laser, '1', 1))),
+        final String g => SizedBox(width: 50, height: 50, child: Image.asset(Gear.values.byName(g).image, fit: BoxFit.contain, filterQuality: FilterQuality.medium)),
+        _ => Column(mainAxisSize: MainAxisSize.min, children: [Text(p.$1, style: title(26, color: const Color(0xFFFFD98A))), const CoinIcon(size: 22)]),
+      };
 
   @override
   void dispose() {
@@ -1139,11 +1084,24 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
               child: AnimatedBuilder(
                 animation: _c,
                 builder: (_, __) {
-                  final a = _from + (_to - _from) * Curves.easeOutQuart.transform(_c.value);
+                  // the pointer is pushed by every peg
+                  final a = _angle, push = _c.isAnimating ? (1 - (a / (math.pi / 4)) % 1) * math.min(1, (1 - _c.value) * 4) : 0.0;
                   return Stack(alignment: Alignment.center, children: [
-                    Transform.rotate(angle: a, child: CustomPaint(size: const Size(272, 272), painter: _WheelPainter(_prizes.map((e) => e.$3 == null ? e.$1 : (e.$3 == 'laser' ? t('laser') : t('gear_${e.$3}'))).toList()))),
-                    const Positioned(top: 0, child: Icon(Icons.arrow_drop_down, size: 44, color: Colors.white)),
-                    Container(width: 46, height: 46, decoration: const BoxDecoration(shape: BoxShape.circle, color: kBlue)),
+                    Transform.rotate(
+                      angle: a,
+                      child: SizedBox.square(
+                        dimension: 272,
+                        child: CustomPaint(
+                          painter: const _WheelPainter(),
+                          child: Stack(alignment: Alignment.center, children: [
+                            for (var i = 0; i < _prizes.length; i++)
+                              Transform.rotate(angle: (i + .5) * math.pi / 4, child: Transform.translate(offset: const Offset(0, -86), child: _slice(_prizes[i]))),
+                          ]),
+                        ),
+                      ),
+                    ),
+                    Positioned(top: -2, child: Transform.rotate(angle: -.45 * push, alignment: Alignment.topCenter, child: const CustomPaint(size: Size(26, 34), painter: _PointerPainter()))),
+                    const SizedBox.square(dimension: 58, child: CustomPaint(painter: _HubPainter())),
                   ]);
                 },
               ),
@@ -1155,39 +1113,81 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
   }
 }
 
+/// Steel wedges with brass pegs. The prizes lie on top as pictures.
 class _WheelPainter extends CustomPainter {
-  final List<String> labels;
-  _WheelPainter(this.labels);
+  const _WheelPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.width / 2;
-    final seg = math.pi * 2 / labels.length;
-    for (var i = 0; i < labels.length; i++) {
-      final start = -math.pi / 2 + i * seg;
-      canvas.drawArc(Rect.fromCircle(center: c, radius: r), start, seg, true, Paint()..color = i.isEven ? const Color(0xFF20262E) : const Color(0xFF2C343E));
-      canvas.drawArc(Rect.fromCircle(center: c, radius: r), start, seg, true,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5
-            ..color = const Color(0x553CF2A3));
-      final mid = start + seg / 2;
-      final tp = TextPainter(
-        text: TextSpan(text: labels[i], style: title(22, color: labels[i] == t('laser') ? const Color(0xFFFF6B6B) : Colors.white)),
-        textDirection: Lang.direction,
-      )..layout();
-      canvas.save();
-      canvas.translate(c.dx + math.cos(mid) * r * 0.66, c.dy + math.sin(mid) * r * 0.66);
-      canvas.rotate(mid + math.pi / 2);
-      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-      canvas.restore();
+    const n = 8, seg = math.pi * 2 / n;
+    final c = size.center(Offset.zero), r = size.width / 2, box = Rect.fromCircle(center: c, radius: r);
+    canvas.drawCircle(c + const Offset(0, 5), r, Paint()
+      ..color = const Color(0xAA000000)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12));
+    for (var i = 0; i < n; i++) {
+      final start = -math.pi / 2 + i * seg, special = i == 4 || i == 5; // the laser and the big coins
+      canvas.drawArc(box, start, seg, true, Paint()
+        ..shader = RadialGradient(colors: special
+            ? const [Color(0xFF2A1D08), Color(0xFF8A5F1C)]
+            : i.isEven ? const [Color(0xFF12171D), Color(0xFF35414E)] : const [Color(0xFF0E1216), Color(0xFF232B34)]).createShader(box));
+      canvas.drawLine(c, c + Offset(math.cos(start), math.sin(start)) * r, Paint()
+        ..strokeWidth = 1.6
+        ..color = const Color(0xFFB98A3C));
     }
-    canvas.drawCircle(c, r,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..shader = const SweepGradient(colors: [Color(0xFF3CF2A3), Color(0xFF2E6BFF), Color(0xFFFF3B6B), Color(0xFFFFC83D), Color(0xFF3CF2A3)]).createShader(Rect.fromCircle(center: c, radius: r)));
+    const brass = SweepGradient(colors: [Color(0xFF7A4E14), Color(0xFFFFE6A6), Color(0xFFB57A24), Color(0xFFFFF0C4), Color(0xFF8A5A18), Color(0xFFE9B95A), Color(0xFF7A4E14)]);
+    canvas.drawCircle(c, r - 5, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..shader = brass.createShader(box));
+    canvas.drawCircle(c, r - 10.5, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = const Color(0x99000000));
+    for (var i = 0; i < n; i++) {
+      final a = -math.pi / 2 + i * seg, p = c + Offset(math.cos(a), math.sin(a)) * (r - 5);
+      canvas.drawCircle(p + const Offset(.8, 1.2), 4.6, Paint()..color = const Color(0x99000000));
+      canvas.drawCircle(p, 4.2, Paint()..shader = const RadialGradient(center: Alignment(-.4, -.5), colors: [Color(0xFFFFFFFF), Color(0xFF9AA4AE), Color(0xFF4A525A)]).createShader(Rect.fromCircle(center: p, radius: 4.2)));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _HubPainter extends CustomPainter {
+  const _HubPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero), r = size.width / 2, box = Rect.fromCircle(center: c, radius: r);
+    canvas.drawCircle(c + const Offset(0, 3), r, Paint()
+      ..color = const Color(0xB3000000)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7));
+    canvas.drawCircle(c, r, Paint()..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFFE6A6), Color(0xFF8A5A18)]).createShader(box));
+    canvas.drawCircle(c, r - 4, Paint()..shader = const RadialGradient(center: Alignment(-.3, -.4), colors: [Color(0xFF46525F), Color(0xFF12171D)]).createShader(box));
+    paintToken(canvas, c, r * .52);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _PointerPainter extends CustomPainter {
+  const _PointerPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final p = Path()
+      ..moveTo(w * .5, h)
+      ..lineTo(w * .06, h * .28)
+      ..arcToPoint(Offset(w * .94, h * .28), radius: Radius.circular(w * .47))
+      ..close();
+    canvas.drawPath(p.shift(const Offset(0, 3)), Paint()
+      ..color = const Color(0xAA000000)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+    canvas.drawPath(p, Paint()..shader = const LinearGradient(colors: [Color(0xFFFF7A5C), Color(0xFFC0261C), Color(0xFF7A120C)]).createShader(Offset.zero & size));
+    canvas.drawCircle(Offset(w / 2, h * .3), w * .15, Paint()..color = const Color(0xFFFFE6A6));
   }
 
   @override

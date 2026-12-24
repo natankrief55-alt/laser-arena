@@ -490,7 +490,7 @@ function playerRows(map) {
   Promise.all(rows.map(([id]) => db.ref('banned/' + id).get())).then((bans) => {
     $('ptab').innerHTML = rows.map(([id, u], i) => {
       const banned = bans[i].val() === true;
-      return `<tr><td><b>${esc(u.name || '—')}</b></td><td class="mono">${id.slice(0, 10)}…</td><td>${fmt(u.coins)}</td><td>${when(u.created)}</td><td>${when(u.lastSeen)}</td>
+      return `<tr><td><b>${esc(u.name || '—')}</b>${u.report && u.report.text ? `<div class="note" style="max-width:280px;white-space:normal">📩 ${esc(u.report.text)} · ${when(u.report.at)}</div>` : ''}</td><td class="mono">${id.slice(0, 10)}…</td><td>${fmt(u.coins)}</td><td>${when(u.created)}</td><td>${when(u.lastSeen)}</td>
       <td>${banned ? '<span class="pill r">מושעה</span>' : '<span class="pill g">פעיל</span>'}</td>
       <td style="white-space:nowrap"><button class="ghost" data-g="${id}">מתנת מטבעות</button> <button class="${banned ? 'ok' : 'danger'}" data-b="${id}" data-v="${banned ? 0 : 1}">${banned ? 'ביטול השעיה' : 'השעיה'}</button></td></tr>`;
     }).join('') || '<tr><td colspan="7" class="muted">אין תוצאות</td></tr>';

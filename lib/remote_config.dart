@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'combat.dart';
 import 'gear.dart';
+import 'i18n.dart';
 import 'match.dart';
 import 'progress.dart';
 import 'season.dart';
@@ -104,6 +105,17 @@ class RC {
     eventTitle = _v(ev, 'title', eventTitle);
     eventWeapon = _v(ev, 'weapon', eventWeapon);
     version.value++;
+  }
+
+  /// A player's message about a problem, shown beside their name in the admin.
+  static Future<bool> report(String text) async {
+    try {
+      await Net.init();
+      await Net.db.ref('users/${Net.myId}/report').set({'text': text, 'at': ServerValue.timestamp, 'lang': Lang.code}).timeout(const Duration(seconds: 10));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Connect once at start-up: live config, player record, stats, bans, gifts.

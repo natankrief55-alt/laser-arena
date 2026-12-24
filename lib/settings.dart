@@ -13,7 +13,24 @@ class Settings {
   static bool ambience = true; // battle sounds during a game
   static double musicLevel = .6, ambienceLevel = .5;
   static bool smallRoom = true; // SOLO at home: enemies close by
+  static double sfxLevel = 1; // shots and hits, under the main volume
+  static double get effects => volume * sfxLevel;
+  static bool lefty = false; // FIRE on the left
+  static double buttonSize = 1, buttonAlpha = 1, buzz = 1;
+  static bool saver = false; // fewer moving things and frames
+  static bool turned = true; // already knows that the gun can be turned
   static int laser = 0;
+
+  static void resetControls() {
+    lefty = false;
+    vibration = true;
+    buttonSize = buttonAlpha = buzz = 1;
+  }
+
+  static Future<void> markTurned() async {
+    turned = true;
+    await (await SharedPreferences.getInstance()).setBool('turned', true);
+  }
   static const laserColors = [Color(0xFFFF3B3B), Color(0xFF39FF88), Color(0xFF3BC9FF), Color(0xFFFFD23B), Color(0xFFD03BFF), Color(0xFFB4FF1E), Color(0xFFFF4F9A)];
 
   /// Colours from here on come only from a season pass.
@@ -36,6 +53,14 @@ class Settings {
     ambienceLevel = p.getDouble('ambienceLevel') ?? .5;
     smallRoom = p.getBool('smallRoom') ?? true;
     laser = p.getInt('laser') ?? 0;
+    double d(String k, double or, double lo, double hi) => (p.getDouble(k) ?? or).clamp(lo, hi);
+    sfxLevel = d('sfxLevel', 1, 0, 1);
+    lefty = p.getBool('lefty') ?? false;
+    buttonSize = d('buttonSize', 1, .8, 1.3);
+    buttonAlpha = d('buttonAlpha', 1, .3, 1);
+    buzz = d('buzz', 1, .2, 1);
+    saver = p.getBool('saver') ?? false;
+    turned = p.getBool('turned') ?? false;
     frame = p.getString('frame') ?? '';
     win = p.getString('win') ?? '';
     // the sounds were mixed anew: levels chosen for the old mix no longer fit
@@ -58,6 +83,12 @@ class Settings {
     await p.setDouble('ambienceLevel', ambienceLevel);
     await p.setBool('smallRoom', smallRoom);
     await p.setInt('laser', laser);
+    await p.setDouble('sfxLevel', sfxLevel);
+    await p.setBool('lefty', lefty);
+    await p.setDouble('buttonSize', buttonSize);
+    await p.setDouble('buttonAlpha', buttonAlpha);
+    await p.setDouble('buzz', buzz);
+    await p.setBool('saver', saver);
     await p.setString('frame', frame);
     await p.setString('win', win);
   }
@@ -79,6 +110,8 @@ class Buzz {
     'sniper': [(75, 255), (60, 180), (90, 80)],
   };
 
+  static int _soft(int strength) => (strength * Settings.buzz).round().clamp(1, 255);
+
   static void _play(List<(int, int)> steps, VoidCallback fallback) {
     if (!Settings.vibration) return;
     if (_has != true) {
@@ -88,9 +121,9 @@ class Buzz {
     }
     try {
       if (_amp == true) {
-        Vibration.vibrate(pattern: [0, for (final s in steps) s.$1], intensities: [0, for (final s in steps) s.$2]);
+        Vibration.vibrate(pattern: [0, for (final s in steps) s.$1], intensities: [0, for (final s in steps) _soft(s.$2)]);
       } else {
-        Vibration.vibrate(duration: steps.first.$1);
+        Vibration.vibrate(duration: (steps.first.$1 * Settings.buzz).ceil());
       }
     } catch (_) {
       fallback();
@@ -128,7 +161,7 @@ class Buzz {
     if (_has == true) {
       try {
         if (_amp == true) {
-          Vibration.vibrate(duration: heavy ? 70 : 35, amplitude: heavy ? 255 : 200);
+          Vibration.vibrate(duration: heavy ? 70 : 35, amplitude: _soft(heavy ? 255 : 200));
         } else {
           Vibration.vibrate(duration: heavy ? 70 : 35);
         }
@@ -143,7 +176,7 @@ class Buzz {
     try {
       if (_has == true) {
         if (_amp == true) {
-          Vibration.vibrate(pattern: [0, 70, 50, 120, 90], intensities: [0, 255, 1, 220, 90]);
+          Vibration.vibrate(pattern: [0, 70, 50, 120, 90], intensities: [0, _soft(255), 1, _soft(220), _soft(90)]);
         } else {
           Vibration.vibrate(pattern: [0, 60, 60, 120]);
         }

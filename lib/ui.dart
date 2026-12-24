@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 
+import 'alive.dart';
 import 'settings.dart';
 import 'sfx.dart';
 
@@ -26,13 +27,16 @@ TextStyle title(double size, {Color color = Colors.white}) => teko(size, color: 
 class ArenaBackground extends StatelessWidget {
   final Widget? child;
   final double dim;
-  const ArenaBackground({super.key, this.child, this.dim = 0});
+
+  /// The lobby's pages: the depot is alive and moves with them.
+  final PageController? pages;
+  const ArenaBackground({super.key, this.child, this.dim = 0, this.pages});
 
   @override
   Widget build(BuildContext context) {
     return Stack(fit: StackFit.expand, children: [
       const ColoredBox(color: kNavyDark),
-      Image.asset('assets/menu/home.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+      pages != null ? LiveDepot(pages!) : Image.asset('assets/menu/home.webp', fit: BoxFit.cover, filterQuality: FilterQuality.medium),
       const DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xB3080A0D), Color(0x26080A0D), Color(0x33080A0D), Color(0xCC080A0D)], stops: [0, .28, .62, 1]),
@@ -45,8 +49,9 @@ class ArenaBackground extends StatelessWidget {
 }
 
 /// Big parallelogram call-to-action button.
-/// Anything pressable in the menus: clicks like a real switch.
-class Tap extends StatelessWidget {
+/// Anything pressable in the menus: gives under the finger and clicks like a
+/// real switch.
+class Tap extends StatefulWidget {
   final VoidCallback? onTap;
   final Widget child;
   const Tap({super.key, required this.onTap, required this.child});
@@ -54,15 +59,27 @@ class Tap extends StatelessWidget {
   static void click() => Sfx.instance.play('ui_tap', volume: .55);
 
   @override
+  State<Tap> createState() => _TapState();
+}
+
+class _TapState extends State<Tap> {
+  bool _down = false;
+
+  void _press(bool v) => mounted && v != _down ? setState(() => _down = v) : null;
+
+  @override
   Widget build(BuildContext context) => GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap == null
+        onTapDown: widget.onTap == null ? null : (_) => _press(true),
+        onTapCancel: () => _press(false),
+        onTapUp: (_) => _press(false),
+        onTap: widget.onTap == null
             ? null
             : () {
-                click();
-                onTap!();
+                Tap.click();
+                widget.onTap!();
               },
-        child: child,
+        child: AnimatedScale(scale: _down ? .955 : 1, duration: const Duration(milliseconds: 90), child: widget.child),
       );
 }
 

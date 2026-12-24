@@ -15,6 +15,7 @@ Future<void> main() async {
   await Settings.load();
   await Bgm.setup();
   await FocusMode.load();
+  if (Settings.saver) FocusMode.frameRate(true);
   await FocusMode.loadCameraAngle();
   Sfx.instance.init();
   SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);

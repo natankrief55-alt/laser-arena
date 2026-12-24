@@ -127,11 +127,12 @@ class GrenadeButton extends StatefulWidget {
   final Widget icon;
   final bool Function() onHold; // false when it cannot be thrown now
   final VoidCallback onThrow, onCancel, onTap;
-  const GrenadeButton({super.key, required this.count, required this.locked, required this.ready, required this.aiming, required this.icon, required this.onHold, required this.onThrow, required this.onCancel, required this.onTap});
+  final bool mirror; // on the right side of the screen the X is to its left
+  const GrenadeButton({super.key, this.mirror = false, required this.count, required this.locked, required this.ready, required this.aiming, required this.icon, required this.onHold, required this.onThrow, required this.onCancel, required this.onTap});
 
   /// A touch shorter than this is a slip, not a throw.
   static const slip = Duration(milliseconds: 200);
-  static const box = Size(160, 60), x = Offset(128, 30);
+  static const box = Size(160, 60), x = Offset(128, 30), xMirror = Offset(-68, 30); // from the button's corner
 
   @override
   State<GrenadeButton> createState() => _GrenadeButtonState();
@@ -155,12 +156,12 @@ class _GrenadeButtonState extends State<GrenadeButton> {
 
   @override
   Widget build(BuildContext context) {
-    final on = widget.aiming && _finger != null;
+    final on = widget.aiming && _finger != null, m = widget.mirror, x = m ? GrenadeButton.xMirror : GrenadeButton.x, left = m ? 100.0 : 0.0;
     return SizedBox.fromSize(
       size: GrenadeButton.box,
       child: Stack(clipBehavior: Clip.none, children: [
         Positioned(
-          left: 0,
+          left: left,
           top: 0,
           child: Listener(
             onPointerDown: (e) {
@@ -175,7 +176,7 @@ class _GrenadeButtonState extends State<GrenadeButton> {
             },
             onPointerMove: (e) {
               if (e.pointer != _finger) return;
-              final over = (e.localPosition - GrenadeButton.x).distance < 40;
+              final over = (e.localPosition - x).distance < 40;
               if (over != _overX) setState(() => _overX = over);
             },
             onPointerUp: (e) {
@@ -208,7 +209,7 @@ class _GrenadeButtonState extends State<GrenadeButton> {
           ),
         ),
         Positioned(
-          left: 42,
+          left: left + 42,
           top: -4,
           child: IgnorePointer(
             child: Container(
@@ -220,8 +221,8 @@ class _GrenadeButtonState extends State<GrenadeButton> {
         ),
         if (on)
           Positioned(
-            left: GrenadeButton.x.dx - 28,
-            top: GrenadeButton.x.dy - 28,
+            left: left + x.dx - 28,
+            top: x.dy - 28,
             child: Listener(
               onPointerDown: (_) => _cancel(),
               child: AnimatedScale(

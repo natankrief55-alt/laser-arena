@@ -398,10 +398,11 @@ class GearTray extends StatelessWidget {
   final Map<Gear, int> items;
   final VoidCallback onToggle;
   final ValueChanged<Gear> onPick;
-  const GearTray({super.key, required this.open, required this.ready, required this.items, required this.onToggle, required this.onPick, this.picked});
+  final bool mirror; // on the right side of the screen it opens to the left
+  const GearTray({super.key, this.mirror = false, required this.open, required this.ready, required this.items, required this.onToggle, required this.onPick, this.picked});
 
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, textDirection: mirror ? TextDirection.rtl : TextDirection.ltr, children: [
         HudButton(
           size: 50,
           ring: const Color(0xDDFFFFFF),
@@ -414,7 +415,7 @@ class GearTray extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(color: const Color(0xCC0E1318), borderRadius: BorderRadius.circular(8)),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
+            child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
               for (final e in items.entries)
                 GestureDetector(
                   key: ValueKey(e.key),

@@ -18,6 +18,11 @@ class MainActivity : FlutterActivity() {
                 "wanted" -> result.success(Focus.wanted(this))
                 "set" -> { Focus.setWanted(this, call.arguments == true); result.success(null) }
                 "ask" -> { Focus.ask(this); result.success(null) }
+                "fps" -> {
+                    // 0: whatever the screen can do
+                    window.attributes = window.attributes.apply { preferredRefreshRate = (call.arguments as Int).toFloat() }
+                    result.success(null)
+                }
                 "cameraFov" -> result.success(cameraFov())
                 else -> result.notImplemented()
             }

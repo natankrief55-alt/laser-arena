@@ -1590,6 +1590,22 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     );
   }
 
+  /// A button of the match in its corner, [x] and [y] away from it: sized,
+  /// faded and swapped between the hands as the player chose.
+  Widget _control(String key, double x, double y, Widget child, {bool right = false}) {
+    final size = MediaQuery.sizeOf(context), pad = MediaQuery.paddingOf(context), k = Settings.buttonSize, onRight = right != Settings.lefty;
+    return Positioned(
+      key: ValueKey(key),
+      left: onRight ? null : pad.left + x * k,
+      right: onRight ? pad.right + x * k : null,
+      bottom: size.height * .1 + y * k,
+      child: Opacity(
+        opacity: Settings.buttonAlpha,
+        child: Transform.scale(scale: k, alignment: onRight ? Alignment.bottomRight : Alignment.bottomLeft, child: child),
+      ),
+    );
+  }
+
   Widget _pauseMenu() {
     return Container(
       color: const Color(0x99000000),
@@ -1884,33 +1900,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           // The keys matter: widgets above come and go while a finger is on FIRE.
           // Without them the pressed button could turn into RELOAD, and letting
           // go of the trigger reloaded a magazine that wasn't empty.
-          Positioned(
-            key: const ValueKey('fire'),
-            right: 34 + pad.right,
-            bottom: size.height * 0.1,
-            child: HudButton(size: 78, ring: const Color(0xDDFFFFFF), onDown: _startFire, onUp: _stopFire, child: Text(t('fire'), style: teko(17 * Lang.k).copyWith(fontStyle: FontStyle.italic))),
-          ),
+          _control('fire', 34, 0, right: true, HudButton(size: 78, ring: const Color(0xDDFFFFFF), onDown: _startFire, onUp: _stopFire, child: Text(t('fire'), style: teko(17 * Lang.k).copyWith(fontStyle: FontStyle.italic)))),
           if (!_reloading && _ammo[weapon.id]! < weapon.mag && _reserve[weapon.id]! > 0)
-            Positioned(
-              key: const ValueKey('reload'),
-              right: 50 + pad.right,
-              bottom: size.height * 0.1 + 96,
-              child: HudButton(size: 46, ring: const Color(0xDDFFFFFF), onTap: _reload, child: const Icon(Icons.refresh, color: kHudWhite, size: 22)),
-            ),
+            _control('reload', 50, 96, right: true, HudButton(size: 46, ring: const Color(0xDDFFFFFF), onTap: _reload, child: const Icon(Icons.refresh, color: kHudWhite, size: 22))),
           // bottom left: AIM
-          Positioned(
-            key: const ValueKey('aim'),
-            left: 34 + pad.left,
-            bottom: size.height * 0.1,
-            child: HudButton(size: 66, ring: const Color(0xDDFFFFFF), active: _look == _Look.aim, onDown: () => _hold(_Look.aim), onUp: () => _hold(_Look.hip), child: Text(t('aim'), style: teko(16 * Lang.k).copyWith(fontStyle: FontStyle.italic))),
+          _control(
+            'aim', 34, 0,
+            HudButton(size: 66, ring: const Color(0xDDFFFFFF), active: _look == _Look.aim, onDown: () => _hold(_Look.aim), onUp: () => _hold(_Look.hip), child: Text(t('aim'), style: teko(16 * Lang.k).copyWith(fontStyle: FontStyle.italic))),
           ),
           // the big scope, for guns that have one in real life
           if (weapon.scopeZoom > 0)
-            Positioned(
-              key: const ValueKey('scope'),
-              left: 34 + pad.left + 66 + 14,
-              bottom: size.height * 0.1,
-              child: HudButton(
+            _control(
+              'scope', 34 + 66 + 14, 0,
+              HudButton(
                 size: 66,
                 ring: const Color(0xDDFFFFFF),
                 active: _scoped,
@@ -1923,21 +1925,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               ),
             ),
           if ((_s?.grenades ?? true) && !_aiming && _bag.isNotEmpty)
-            Positioned(
-              key: const ValueKey('bag'),
-              left: 37 + pad.left + 60 + 22,
-              bottom: size.height * 0.1 + 86,
-              child: GearTray(open: _tray, ready: _tac.canUse, items: _bag, picked: _throwing, onToggle: () {
+            _control(
+              'bag', 37 + 60 + 22, 86,
+              GearTray(mirror: Settings.lefty, open: _tray, ready: _tac.canUse, items: _bag, picked: _throwing, onToggle: () {
                 _tray = !_tray;
                 _trayT = 0;
               }, onPick: _pick),
             ),
           if (_s?.grenades ?? true)
-            Positioned(
-              key: const ValueKey('grenade'),
-              left: 37 + pad.left,
-              bottom: size.height * 0.1 + 82,
-              child: GrenadeButton(
+            _control(
+              'grenade', 37, 82,
+              GrenadeButton(
+                mirror: Settings.lefty,
                 count: _count(_throwing),
                 locked: _count(_throwing) == 0 && !Store.grenadesUnlocked,
                 ready: _grenade == null && _mayUse(_throwing),

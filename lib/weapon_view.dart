@@ -140,6 +140,9 @@ _ReloadPose _reloadPose(double t, String id, int cycles) {
 
 Viewmodel? viewmodelOf(Weapon w) => signatureViewmodels[w.art] ?? viewmodels[w.id];
 
+/// Decoded pictures kept outside a match.
+const lobbyCache = 64 << 20;
+
 class WeaponView extends StatefulWidget {
   final Weapon weapon;
   final WeaponController controller;
@@ -193,6 +196,8 @@ class _WeaponViewState extends State<WeaponView> with SingleTickerProviderStateM
   @override
   void dispose() {
     _ticker.dispose();
+    // the lobby does not need the match's frames: the setter lets them go
+    PaintingBinding.instance.imageCache.maximumSizeBytes = lobbyCache;
     super.dispose();
   }
 

@@ -31,6 +31,13 @@ class FocusMode {
     } catch (_) {}
   }
 
+  /// Battery saver: the screen draws 60 times a second and not 120.
+  static Future<void> frameRate(bool save) async {
+    try {
+      await _ch.invokeMethod('fps', save ? 60 : 0);
+    } catch (_) {}
+  }
+
   static Future<void> refresh() async {
     try {
       granted = await _ch.invokeMethod<bool>('granted') ?? false;

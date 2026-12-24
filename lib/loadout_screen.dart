@@ -10,10 +10,19 @@ import 'weapons.dart';
 class Loadout {
   static int selected = 0;
   static final Map<String, String> _worn = {}; // gun -> its rare version
+  static Set<String> _seen = {}; // rare guns the player already looked at
+
+  /// Owned rare guns that wait with a NEW mark.
+  static List<Signature> get fresh => [for (final s in Signature.all) if (Wallet.owns(s.id) && !_seen.contains(s.id)) s];
+
+  static Future<void> see(Signature s) async {
+    if (_seen.add(s.id)) await (await SharedPreferences.getInstance()).setStringList('seenGuns', _seen.toList());
+  }
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     selected = (p.getInt('weapon') ?? 0).clamp(0, weapons.length - 1);
+    _seen = {...?p.getStringList('seenGuns')};
     _worn.clear();
     for (final id in p.getStringList('worn') ?? const <String>[]) {
       final s = Signature.byId(id);
