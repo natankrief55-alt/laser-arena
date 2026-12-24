@@ -50,6 +50,16 @@ elif WHAT == 'drones':
     for kind, at, yaw, k in (('quad', (-.05, .2, 1.75), 158, .52), ('quad', (1.5, -2.6, 2.3), 200, .52)):
         sys.argv = ['x', '--', kind, OUTF, '1']; ns = {}; exec(ds, ns); ns['root'].location = at; ns['root'].rotation_euler = (.06, 0, rad(yaw)); ns['root'].scale = (k,) * 3
     hdri(KR + '/h/burnt.hdr', .9, 200); area((-2.5, 1.5, 3.4), (0, 0, 1.7), 240, 1, (1, .85, .7)); area((2, -2.5, 3.2), (0, 0, 1.7), 320, 1, (.7, .85, 1)); camera((0, 3.4, 1.35), (0, 0, 1.66), 40, 2.8, 3.2)
+elif WHAT == 'icon':  # two real players, red against blue; icon.py adds the beams
+    import json; mz = {}
+    for n, who, at, yaw in (('r', '03', (.47, .1, 0), 34), ('b', '01', (-.50, -.05, 0), -50)):
+        pose(AIM, who); stamp(at, yaw); T = M.Translation(V(at)) @ M.Rotation(rad(yaw), 4, 'Z'); mz[n] = [T @ CUR['G'](CUR['MUZ']), (T.to_3x3() @ CUR['GD'](CUR['X']))]
+    done(); hdri(KR + '/h/garage.hdr', .05, 90)
+    area((2.6, .9, 2.0), (.6, 0, 1.5), 210, .7, (1, .05, .03)); area((-2.6, .9, 2.0), (-.6, 0, 1.5), 260, .7, (.03, .22, 1)); area((0, 3.4, 2.7), (0, 0, 1.45), 105, 1.2, (1, .97, .93))
+    area((1.5, -1.8, 2.5), (.6, 0, 1.5), 620, .5, (1, .10, .05)); area((-1.5, -1.8, 2.5), (-.6, 0, 1.5), 700, .5, (.06, .3, 1))
+    camera((.02, 3.6, 1.5), (.02, 0, 1.44), 66, 0, None, 700, 700); upd()
+    from bpy_extras.object_utils import world_to_camera_view as wc
+    json.dump({k: [list(wc(sc, sc.camera, a)), list(wc(sc, sc.camera, a + d * 1.2))] for k, (a, d) in mz.items()}, open(OUTF[:-4] + '.json', 'w'))
 elif WHAT == 'home':
     done(); floor(); props('concrete_road_barrier_02', (-3.1, -1.4, 0), 24); props('old_military_crate', (2.9, -.9, 0), -28); props('wooden_military_crate', (3.0, -1.9, 0), 12); props('metal_jerrycan_green' if os.path.exists(KR + '/m/metal_jerrycan_green') else 'ammo_box', (2.05, -.3, 0), 30)
     hdri(KR + '/h/depot.hdr', .5, 20); area((-1.5, -5, 4.5), (0, 0, 0), 500, 2, (.6, .78, 1)); camera((0, 5.2, 1.5), (0, 0, 1.25), 30, 1.8, 3.6, 2400, 1080)

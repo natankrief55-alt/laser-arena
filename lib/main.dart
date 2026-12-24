@@ -46,7 +46,7 @@ class LaserArenaApp extends StatelessWidget {
 
   Widget _app() {
     return MaterialApp(
-      title: 'זירת לייזר',
+      title: 'Laser Live',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -111,7 +111,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 child: Directionality(
                   textDirection: TextDirection.ltr,
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text('LASER ARENA', style: teko(72).copyWith(letterSpacing: 6)),
+                    Text('LASER LIVE', style: teko(72).copyWith(letterSpacing: 6)),
                     const SizedBox(height: 6),
                     SizedBox(
                       width: 260,

@@ -39,7 +39,7 @@ jobs:
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.CAMERA' $M || sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/>\n    <uses-feature android:name="android.hardware.camera" android:required="true"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <uses-permission android:name="android.permission.VIBRATE"/>\n    <application#' $M
-          sed -i 's#android:label="[^"]*"#android:label="זירת לייזר"#' $M
+          sed -i 's#android:label="[^"]*"#android:label="Laser Live"#' $M
           for f in android/app/build.gradle.kts android/app/build.gradle; do
             [ -f $f ] || continue
             sed -i 's#minSdk = flutter.minSdkVersion#minSdk = 24#; s#minSdkVersion flutter.minSdkVersion#minSdkVersion 24#' $f
@@ -58,6 +58,7 @@ jobs:
           mkdir -p $D
           rm -f $D/MainActivity.java android/app/src/main/java/com/laserarena/laser_arena/MainActivity.java
           cp ci/android/CrashApp.kt ci/android/MainActivity.kt ci/android/Focus.kt $D/
+          cp -r ci/android/res/. android/app/src/main/res/  # launcher icon
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#android:name="${applicationName}"#android:name=".CrashApp"#' $M
           grep -q ACCESS_NOTIFICATION_POLICY $M || sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <application\n        android:appCategory="game"#' $M
