@@ -4,6 +4,7 @@ SKINS = {  # base tint, its share, value, metal, rough, glow, strength, vein sca
     'phoenix': ((.045, .012, .008), .82, .9, .75, .34, (1, .16, .01), 14, 15, .013),
     'storm': ((.075, .105, .15), .90, 1.0, .7, .34, (.06, .45, 1), 16, 11, .010),
     'void': ((.016, .008, .030), .90, .8, .55, .40, (.42, .05, 1), 12, 24, .020),
+    'venom': ((.020, .045, .012), .84, .9, .72, .30, (.22, 1, .03), 13, 13, .015),
 }
 def skin(mats, name):
     tint, share, val, metal, rough, glow, power, scale, width = SKINS[name]

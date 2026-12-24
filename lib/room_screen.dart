@@ -206,7 +206,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final cols = _teamColors[team]!;
     return Column(children: [
       Expanded(
-        child: GlossCard(
+        child: CardFrame(p.frame, child: GlossCard(
           colors: cols,
           selected: isMe,
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
@@ -224,7 +224,7 @@ class _RoomScreenState extends State<RoomScreen> {
             ]),
             Expanded(child: Center(child: Image.asset(p.rare(s.weaponIndex)?.at(1).thumb ?? w.thumb, fit: BoxFit.contain))),
           ]),
-        ),
+        )),
       ),
       const SizedBox(height: 5),
       Text(

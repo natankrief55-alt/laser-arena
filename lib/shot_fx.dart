@@ -71,6 +71,27 @@ class ShotPainter extends CustomPainter {
         final r = math.Random(b.seed + (t * 9).floor());
         bolt(canvas, b.from, b.from + d * reach, r, b.color, fade, 2.4 * wide, rough: .05);
         bolt(canvas, b.from + d * (.2 * reach), b.from + d * reach, r, b.color, fade * .7, 1.3 * wide, rough: .10);
+      case BeamStyle.acid: // two sloshing strands that drip
+        final r = math.Random(b.seed), len = d.distance, n = len < 1 ? Offset.zero : Offset(-d.dy, d.dx) / len;
+        for (final (side, w) in const [(1.0, 3.4), (-1.0, 1.8)]) {
+          final path = Path(), ph = r.nextDouble() * 6;
+          for (var i = 0; i <= 18; i++) {
+            final k = i / 18 * reach, p = b.from + d * k + n * (math.sin(k * 15 + ph - t * 9) * side * 5 * wide * (1 - k * .4)) + Offset(0, 16 * t * t * k);
+            i == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+          }
+          canvas.drawPath(path, Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w * wide
+            ..strokeCap = StrokeCap.round
+            ..blendMode = BlendMode.plus
+            ..color = b.color.withValues(alpha: .7 * fade));
+        }
+        for (var i = 0; i < 7; i++) {
+          final k = r.nextDouble(), s = (1.4 + r.nextDouble() * 2.4) * wide, fall = 70 * t * t * (.5 + r.nextDouble());
+          if (k > reach) continue;
+          final p = b.from + d * k + n * ((r.nextDouble() - .5) * 12);
+          canvas.drawOval(Rect.fromCenter(center: p + Offset(0, fall), width: s * 1.6, height: s * (1.8 + 2.4 * t)), Paint()..color = Color.fromRGBO(196, 255, 90, .95 * fade));
+        }
       case BeamStyle.dark:
         final e = b.from + d * reach;
         _taper(canvas, b.from + d * (.05 + .3 * t), e, 5 * wide, 2.4 * wide, Paint()..color = Color.fromRGBO(6, 0, 14, .95 * fade));

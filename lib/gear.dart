@@ -66,7 +66,7 @@ extension GearInfo on Gear {
 /// Coins that are given for playing stay scarce: full pay for the first half
 /// of the week's limit, half pay up to the limit, and a limit for the season.
 class Economy {
-  static int weekly = 250, season = 2000; // 0: no limit
+  static int weekly = 250, season = 1700; // 0: no limit; the free pass adds about 300 more
 
   /// The admin raises this number to open a new season's limit.
   static int seasonId = 1;

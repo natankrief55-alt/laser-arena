@@ -310,6 +310,67 @@ class GlossCard extends StatelessWidget {
   }
 }
 
+/// A season frame around a player's card or name, seen by everyone.
+class CardFrame extends StatelessWidget {
+  final String id;
+  final Widget child;
+  const CardFrame(this.id, {super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Settings.frames.contains(id) ? CustomPaint(foregroundPainter: _FramePainter(id), child: child) : child;
+}
+
+class _FramePainter extends CustomPainter {
+  final String id;
+  const _FramePainter(this.id);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Offset.zero & size, small = size.height < 60, gold = id == 'gold';
+    final wide = small ? 2.0 : 4.0, base = gold ? const Color(0xFFFFC44D) : const Color(0xFF8CFF2E);
+    canvas.drawRect(r, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = wide * 1.6
+      ..color = base.withValues(alpha: .5)
+      ..maskFilter = MaskFilter.blur(BlurStyle.outer, wide * 2));
+    canvas.drawRect(r, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = wide
+      ..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: gold
+          ? const [Color(0xFFFFF3C4), Color(0xFFB8741A), Color(0xFFFFD978), Color(0xFF8A5210), Color(0xFFFFE9A8)]
+          : const [Color(0xFFDCFF9A), Color(0xFF4FA80E), Color(0xFFA6FF3C), Color(0xFF2F6E08), Color(0xFFC8FF6E)]).createShader(r));
+    if (gold) {
+      // bevelled corners and a fine inner line
+      if (!small) {
+        canvas.drawRect(r.deflate(7), Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = base.withValues(alpha: .6));
+      }
+      final s = small ? 6.0 : 15.0, fill = Paint()..color = const Color(0xFFFFDF8A);
+      for (final (c, dx, dy) in [(r.topLeft, 1, 1), (r.topRight, -1, 1), (r.bottomLeft, 1, -1), (r.bottomRight, -1, -1)]) {
+        canvas.drawPath(Path()
+          ..moveTo(c.dx - 2 * dx, c.dy - 2 * dy)
+          ..lineTo(c.dx + s * dx, c.dy - 2 * dy)
+          ..lineTo(c.dx - 2 * dx, c.dy + s * dy)
+          ..close(), fill);
+      }
+      return;
+    }
+    // acid running down from the top edge
+    var seed = 7;
+    for (var x = 5.0; x < size.width - 4; x += small ? 9 : 13) {
+      seed = (seed * 31 + 11) % 97;
+      final len = (small ? 5.0 : 18.0) * (.25 + seed / 97), w = small ? 2.4 : 5.0;
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, -1, w, len), Radius.circular(w / 2)), Paint()..color = const Color(0xFF8CF02E));
+      canvas.drawCircle(Offset(x + w / 2, len - 1), w * .68, Paint()..color = const Color(0xFFB9FF5C));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FramePainter old) => old.id != id;
+}
+
 /// Big outlined italic number, like "01" on the lobby cards.
 class SlotNumber extends StatelessWidget {
   final String text;

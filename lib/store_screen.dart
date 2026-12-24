@@ -5,6 +5,8 @@ import 'hud.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
 import 'remote_config.dart';
+import 'reveal.dart';
+import 'season.dart';
 import 'settings.dart';
 import 'signature.dart';
 import 'store.dart';
@@ -20,7 +22,8 @@ class StoreTab extends StatefulWidget {
   final VoidCallback onSpin;
   final ValueChanged<Weapon> onTry;
   final StoreSection start;
-  const StoreTab({super.key, required this.onSpin, required this.onTry, this.start = StoreSection.deals});
+  final VoidCallback? onSeason;
+  const StoreTab({super.key, required this.onSpin, required this.onTry, this.start = StoreSection.deals, this.onSeason});
 
   @override
   State<StoreTab> createState() => _StoreTabState();
@@ -73,13 +76,23 @@ class _StoreTabState extends State<StoreTab> {
 
   Future<void> _buyGear(Map<Gear, int> what, int price, String name, {String? once}) async {
     if (!await _sure(name, price)) return;
-    if (await Wallet.buyGear(what, price, once: once) && mounted) _tell(t('bought', [name]));
+    if (await Wallet.buyGear(what, price, once: once) && mounted) await showReveal(context, [for (final e in what.entries) Reward.gear(e.key, e.value)]);
     if (mounted) setState(() {});
   }
 
   Future<void> _own(String id, int price, String name) async {
     if (!await _sure(name, price)) return;
-    if (await Wallet.buy(id, price) && mounted) _tell(t('unlocked', [name]));
+    if (await Wallet.buy(id, price) && mounted) {
+      final gun = Signature.byId(id);
+      await showReveal(context, [
+        if (gun != null)
+          Reward.of(Prize(PrizeKind.gun, id, 1))
+        else if (id.startsWith('laser'))
+          Reward.of(Prize(PrizeKind.laser, id.substring(5), 1))
+        else
+          Reward(picture: Image.asset(Gear.frag.image, fit: BoxFit.contain), title: name, note: t('grenades_desc'), count: Store.grenadesPerLife, color: const Color(0xFF9CC45A), special: true),
+      ]);
+    }
     if (mounted) setState(() {});
   }
 
@@ -351,7 +364,9 @@ class _StoreTabState extends State<StoreTab> {
                 const Spacer(),
                 _buyButton(Text(t('try_free'), style: title(18 * Lang.k)), () => widget.onTry(w), color: kPanelHi, height: 34),
                 const SizedBox(height: 6),
-                if (lvl == 0)
+                if (lvl == 0 && !s.forSale)
+                  _buyButton(Text(t('in_season'), style: title(18 * Lang.k)), widget.onSeason)
+                else if (lvl == 0)
                   _buyButton(_price(s.price), () async {
                     await _own(s.id, s.price, s.title);
                     if (Wallet.owns(s.id)) await Loadout.wear(s.weaponIndex, s);
@@ -369,7 +384,7 @@ class _StoreTabState extends State<StoreTab> {
                       Row(mainAxisSize: MainAxisSize.min, children: [Text('${t('upgrade')}  ', style: title(17 * Lang.k)), _price(up, size: 18)]),
                       () async {
                         if (!await _sure('${s.title} · ${t('level_n', [lvl + 1])}', up)) return;
-                        if (await Wallet.upgrade(s) && mounted) _tell(t('upgraded', [s.title, Wallet.level(s)]));
+                        if (await Wallet.upgrade(s) && mounted) await showReveal(context, [Reward(picture: PrizePicture(Prize(PrizeKind.up, s.id, 1)), title: '${s.title} · ${t('level_n', [Wallet.level(s)])}', color: s.color, special: true)]);
                         if (mounted) setState(() {});
                       },
                       color: Color.lerp(s.color, Colors.black, .45)!,
@@ -432,7 +447,7 @@ class _StoreTabState extends State<StoreTab> {
     }
 
     final items = [
-      for (var i = 1; i < Settings.laserColors.length; i++)
+      for (var i = 1; i < Settings.seasonLaser; i++)
         item(
           'laser$i',
           RC.laserPrice,

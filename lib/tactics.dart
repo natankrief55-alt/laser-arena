@@ -302,6 +302,29 @@ class KillFxPainter extends CustomPainter {
           bolt(canvas, c, c + Offset(math.cos(a), math.sin(a) * .6) * r * (.5 + flick.nextDouble()), flick, const Color(0xFF4DB8FF), .9 * fade, 1.8, rough: .16);
         }
         glow(c, r, [Color.fromRGBO(235, 248, 255, fade), Color.fromRGBO(60, 160, 255, .55 * fade), const Color(0x002080FF)], [0, .3, 1]);
+      case BeamStyle.acid: // bursts, eats its way down and boils off
+        glow(c, r * (.6 + .7 * out), [Color.fromRGBO(210, 255, 120, .8 * fade), Color.fromRGBO(90, 220, 20, .5 * fade), const Color(0x0030A000)], [0, .4, 1]);
+        for (var i = 0; i < 9; i++) {
+          // a low green cloud
+          final a = rnd.nextDouble() * math.pi * 2, d = r * (.2 + rnd.nextDouble() * .8) * out, s = r * (.35 + .5 * t), p = c + Offset(math.cos(a) * d, math.sin(a) * d * .45 + r * .25 - r * .5 * t);
+          canvas.drawCircle(p, s, Paint()..shader = ui.Gradient.radial(p, s, [Color.fromRGBO(120, 200, 40, .34 * fade), const Color(0x0060A010)]));
+        }
+        for (var i = 0; i < 34; i++) {
+          // globs thrown out, then falling and stretching
+          final a = rnd.nextDouble() * math.pi * 2, v = .5 + rnd.nextDouble() * 1.3, s = r * (.035 + rnd.nextDouble() * .075) * (1 - t * .5);
+          final p = c + Offset(math.cos(a) * r * v * out, math.sin(a) * r * v * .7 * out - r * .35 * out + r * 1.9 * t * t);
+          canvas.drawOval(Rect.fromCenter(center: p, width: s * 2, height: s * (2 + 2.6 * t)), Paint()..color = Color.fromRGBO(120, 235, 30, .95 * fade));
+          canvas.drawCircle(p - Offset(s * .3, s * .4), s * .38, Paint()..color = Color.fromRGBO(238, 255, 200, .9 * fade));
+        }
+        for (var i = 0; i < 16; i++) {
+          // bubbles rise and pop
+          final born = rnd.nextDouble() * .6, life = (t - born) / .35, x = (rnd.nextDouble() - .5) * r * 1.7, s = r * (.04 + rnd.nextDouble() * .08);
+          if (life <= 0 || life >= 1) continue;
+          canvas.drawCircle(c + Offset(x, r * .5 - r * life * .9), s * (.6 + life), Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.8
+            ..color = Color.fromRGBO(200, 255, 120, 1 - life));
+        }
       case BeamStyle.dark: // everything is pulled in, then it snaps shut
         final open = t < .7 ? math.sin(t / .7 * math.pi / 2) : math.max(0.0, 1 - (t - .7) / .22), h = r * .52 * open;
         glow(c, r * (.4 + .8 * open), [Color.fromRGBO(170, 90, 255, .85 * open), Color.fromRGBO(90, 20, 200, .4 * open), const Color(0x00400090)], [0, .45, 1]);

@@ -59,7 +59,9 @@ void main() {
     await t.pumpAndSettle();
     expect(Wallet.stock(Gear.smoke), 12);
     await t.tap(find.text('Buy'));
-    await t.pumpAndSettle();
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
     expect((Wallet.stock(Gear.smoke), Wallet.coins.value), (17, 5000 - Gear.smoke.packPrice(5)));
   });
 

@@ -2,7 +2,7 @@
 import bpy, glob, json, os, sys, numpy as np
 W, REPO = sys.argv[-2], sys.argv[-1]; out = []
 R = lambda r: 'Rect.fromLTWH(' + ', '.join(f'{v:.4f}' for v in r) + ')'
-for w in ('phoenix', 'storm', 'void'):
+for w in ('phoenix', 'storm', 'void', 'venom'):
     d, o = f'{W}/{w}', f'{REPO}/assets/anim/{w}'; fs = sorted(glob.glob(d + '/f_*.png')); times = json.load(open(d + '/times.json'))['times']; assert len(fs) == len(times), (w, len(fs), len(times))
     info = {l.split()[0]: l.split()[1:] for l in open(f'{W}/{w}.log') if l.startswith(('MUZZLE', 'PIVOT'))}; rects = []
     for i, f in enumerate(fs):

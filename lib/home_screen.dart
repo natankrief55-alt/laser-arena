@@ -14,7 +14,10 @@ import 'loadout_screen.dart';
 import 'match.dart';
 import 'progress.dart';
 import 'remote_config.dart';
+import 'reveal.dart';
 import 'room_screen.dart';
+import 'season.dart';
+import 'season_screen.dart';
 import 'settings.dart';
 import 'signature.dart';
 import 'store_screen.dart';
@@ -52,13 +55,15 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     Bgm.instance.enter(this, Scene.menu);
     Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load()]).then((_) async {
+      await Season.load(); // gives rewards, so the wallet comes first
       if (mounted) setState(() {});
       final p = await SharedPreferences.getInstance();
       await RC.start(name: p.getString('name') ?? '', coins: Wallet.coins.value);
       if (RC.pendingGrant > 0) {
         await Wallet.addCoins(RC.pendingGrant);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t('gift', [RC.pendingGrant]))));
+        final n = RC.pendingGrant;
         RC.pendingGrant = 0;
+        if (mounted) await showReveal(context, [Reward.gotCoins(n)]);
       }
     });
     RC.version.addListener(_rc);
@@ -330,9 +335,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 14),
                   Text(t('laser_color'), style: rubik(13, color: Colors.white60)),
                   const SizedBox(height: 6),
-                  Wrap(spacing: 8, children: [
+                  Wrap(spacing: 8, runSpacing: 6, children: [
                     for (var i = 0; i < Settings.laserColors.length; i++)
-                      Tap(
+                      if (i < Settings.seasonLaser || Wallet.owns('laser$i')) Tap(
                         onTap: Wallet.owns('laser$i') ? () => set(() => Settings.laser = i) : null,
                         child: Opacity(
                           opacity: Wallet.owns('laser$i') ? 1 : 0.35,
@@ -352,6 +357,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                   ]),
+                  if (StylePicker.any) ...[
+                    const SizedBox(height: 12),
+                    Text(t('my_style'), style: rubik(13, color: Colors.white60)),
+                    const SizedBox(height: 6),
+                    StylePicker(onChange: () => set(() {})),
+                  ],
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -588,6 +599,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ]),
           ]),
         ),
+        Positioned(right: 0, bottom: 66, width: 230, child: SeasonBanner(onTap: _season)),
         Positioned(
           right: 0,
           bottom: 0,
@@ -794,6 +806,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Tap(
               onTap: () async {
                 if (!Wallet.owns(s.id)) {
+                  if (!s.forSale) return _season();
                   _shelf = StoreSection.guns;
                   return _go(3);
                 }
@@ -837,11 +850,20 @@ class _HomeScreenState extends State<HomeScreen> {
         key: ValueKey(_shelf),
         start: _shelf,
         onSpin: _spin,
+        onSeason: _season,
         onTry: (w) {
           _trial = w;
           _soloPick();
         },
       );
+
+  void _season() => Navigator.of(context)
+      .push(MaterialPageRoute(
+          builder: (_) => SeasonScreen(onCoins: () {
+                setState(() => _shelf = StoreSection.coins);
+                _go(3);
+              })))
+      .then((_) => mounted ? setState(() {}) : null);
 
   // ------------------------------------------------------------------ daily spin
 
@@ -1039,7 +1061,6 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
   ];
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 3600));
   double _from = 0, _to = 0;
-  String _result = '';
 
   @override
   void dispose() {
@@ -1062,28 +1083,31 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
     _from = _to % (math.pi * 2);
     _to = _from + math.pi * 2 * 5 + (math.pi * 2 - (idx * seg + seg / 2)) - _from % (math.pi * 2);
     await Wallet.useSpin();
-    setState(() => _result = '');
+    setState(() {});
     await _c.forward(from: 0);
     final p = _prizes[idx];
+    final Prize won;
     if (p.$3 == 'laser') {
-      final locked = [for (var i = 1; i < Settings.laserColors.length; i++) if (!Wallet.owns('laser$i')) i];
+      final locked = [for (var i = 1; i < Settings.seasonLaser; i++) if (!Wallet.owns('laser$i')) i];
       if (locked.isEmpty) {
         await Wallet.gift(40);
-        _result = t('coins_won', [40]);
+        won = const Prize(PrizeKind.coins, '', 40);
       } else {
         final i = locked[rng.nextInt(locked.length)];
         await Wallet.grant('laser$i');
-        _result = t('unlocked', [t('laser_item', [Settings.laserNames[i]])]);
+        won = Prize(PrizeKind.laser, '$i', 1);
       }
     } else if (p.$3 != null) {
       final g = Gear.values.byName(p.$3!);
       await Wallet.buyGear({g: 1}, 0);
-      _result = t('bought', [g.title]);
+      won = Prize(PrizeKind.gear, g.name, 1);
     } else {
       await Wallet.gift(p.$2);
-      _result = t('coins_won', [p.$2]);
+      won = Prize(PrizeKind.coins, '', p.$2);
     }
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    await showReveal(context, [Reward.of(won)]);
   }
 
   @override
@@ -1103,7 +1127,6 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
                 const SizedBox(height: 6),
                 Text(t('spins_day', [Wallet.spinsPerDay]), style: rubik(12, color: Colors.white60, w: FontWeight.w400)),
                 const Spacer(),
-                if (_result.isNotEmpty) Text(_result, style: title(30 * Lang.k, color: kMint)),
                 const SizedBox(height: 10),
                 SlantButton(label: Wallet.canSpin ? t('spin') : t('come_back'), color: kGo, onTap: Wallet.canSpin && !_c.isAnimating ? _go : null),
               ]),

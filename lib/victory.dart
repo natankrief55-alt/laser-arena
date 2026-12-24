@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'progress.dart';
+import 'season.dart';
+import 'season_screen.dart' show SeasonLine;
 import 'ui.dart';
 
 class VictoryRow {
@@ -12,7 +14,8 @@ class VictoryRow {
   final bool me, onPodium, byKills;
   final int score, kills, hits, deaths;
   final int? accuracy;
-  const VictoryRow({required this.name, required this.me, required this.onPodium, required this.score, required this.kills, required this.hits, required this.deaths, this.accuracy, this.byKills = true});
+  final String frame;
+  const VictoryRow({required this.name, required this.me, required this.onPodium, required this.score, required this.kills, required this.hits, required this.deaths, this.accuracy, this.byKills = true, this.frame = ''});
 }
 
 /// The end of a match: the best stand on the podium, everyone sees it, and
@@ -22,7 +25,8 @@ class VictoryScreen extends StatefulWidget {
   final String headline;
   final List<VictoryRow> players; // best first
   final String? nemesis;
-  final int xpWon, xp, coins, want, all;
+  final int xpWon, xp, coins, want, all, seasonWon;
+  final String win; // how the winner celebrates
   final VoidCallback onRematch, onRoom;
   final VoidCallback? onStartNow;
   const VictoryScreen({
@@ -34,6 +38,8 @@ class VictoryScreen extends StatefulWidget {
     required this.xpWon,
     required this.xp,
     required this.coins,
+    this.seasonWon = 0,
+    this.win = '',
     required this.asked,
     required this.want,
     required this.all,
@@ -92,7 +98,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
             child: Image.asset('assets/menu/podium${up.length.clamp(1, 3)}.webp', fit: BoxFit.fill, filterQuality: FilterQuality.medium, color: w.won ? null : const Color(0xFFB9A9AC), colorBlendMode: BlendMode.modulate),
           ),
         ),
-        IgnorePointer(child: CustomPaint(painter: _Glory(_c.value, w.won, Offset(_steps[0] * pw, size.height * .3)))),
+        IgnorePointer(child: CustomPaint(painter: _Glory(_c.value, w.won, Offset(_steps[0] * pw, size.height * .3), w.win, pw))),
         const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x0005070A), Color(0x9905070A), Color(0xF205070A)], stops: [.42, .60, .78]))),
         for (var i = 0; i < up.length; i++)
           Positioned(
@@ -117,6 +123,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
               Expanded(child: _table()),
               const SizedBox(height: 5),
               _rank(count),
+              if (Season.on) Padding(padding: const EdgeInsets.only(top: 4), child: SeasonLine(won: (w.seasonWon * count).round(), all: w.seasonWon)),
               const SizedBox(height: 8),
               Directionality(textDirection: Lang.direction, child: _buttons()),
             ]),
@@ -126,7 +133,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
     );
   }
 
-  Widget _plate(VictoryRow p, int i) => Container(
+  Widget _plate(VictoryRow p, int i) => CardFrame(p.frame, child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
           color: const Color(0xD9080B10),
@@ -137,7 +144,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
           const SizedBox(width: 6),
           Text('${p.score}', style: teko(18, color: kHudGold).copyWith(height: 1.1)),
         ]),
-      );
+      ));
 
   Widget _mvp(VictoryRow p) => Container(
         padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
@@ -213,11 +220,14 @@ class _Glory extends CustomPainter {
   final double t;
   final bool won;
   final Offset at;
-  const _Glory(this.t, this.won, this.at);
+  final String win;
+  final double wide;
+  const _Glory(this.t, this.won, this.at, this.win, this.wide);
 
   @override
   void paint(Canvas canvas, Size size) {
     final r = size.height * .75;
+    if (win == 'venom') _venom(canvas, size);
     canvas.drawCircle(at, r, Paint()
       ..blendMode = BlendMode.plus
       ..shader = RadialGradient(colors: [(won ? kHudGold : kHudRed).withValues(alpha: .17 + .04 * math.sin(t * math.pi * 6)), const Color(0x00000000)]).createShader(Rect.fromCircle(center: at, radius: r)));
@@ -239,6 +249,27 @@ class _Glory extends CustomPainter {
         p.color = const Color(0xFFFF5A2A).withValues(alpha: a * .5);
         canvas.drawCircle(q, s * .8, p);
       }
+    }
+  }
+
+  /// Poison boils up around the winner's step: cloud, bubbles and drops.
+  void _venom(Canvas canvas, Size size) {
+    final rng = math.Random(19), foot = Offset(at.dx, size.height * .82), w = wide * .17;
+    canvas.drawCircle(foot, w * 1.5, Paint()
+      ..blendMode = BlendMode.plus
+      ..shader = RadialGradient(colors: [Color.fromRGBO(120, 255, 30, .42 + .08 * math.sin(t * math.pi * 10)), const Color(0x0040C000)]).createShader(Rect.fromCircle(center: foot, radius: w * 1.5)));
+    for (var i = 0; i < 26; i++) {
+      final f = (t * (1 + rng.nextInt(3)) + rng.nextDouble()) % 1.0, x = (rng.nextDouble() - .5) * 2, s = w * (.22 + .5 * f), a = math.sin(f * math.pi);
+      final p = foot + Offset(x * w * (.8 + .5 * f), -size.height * .75 * f * (.5 + rng.nextDouble() * .5));
+      canvas.drawCircle(p, s, Paint()..shader = RadialGradient(colors: [Color.fromRGBO(130, 215, 45, .20 * a), const Color(0x0060A010)]).createShader(Rect.fromCircle(center: p, radius: s)));
+    }
+    for (var i = 0; i < 44; i++) {
+      final f = (t * (2 + rng.nextInt(4)) + rng.nextDouble()) % 1.0, s = 1.5 + rng.nextDouble() * 5;
+      final p = foot + Offset((rng.nextDouble() - .5) * w * 2.2 + 5 * math.sin(f * 12 + i), -size.height * .8 * f);
+      canvas.drawCircle(p, s, Paint()
+        ..style = i % 3 == 0 ? PaintingStyle.fill : PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = Color.fromRGBO(190, 255, 90, math.sin(f * math.pi) * .85));
     }
   }
 

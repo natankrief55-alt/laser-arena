@@ -144,6 +144,22 @@ class Wallet {
     return true;
   }
 
+  /// A free upgrade from the season pass; it waits for the gun if it is not
+  /// there yet, and turns into coins when nothing is left to upgrade.
+  static Future<void> raise(Signature s) async {
+    final l = (_level[s.id] ?? 1);
+    if (l >= Signature.maxLevel) return addCoins(100);
+    _level[s.id] = l + 1;
+    await _save();
+  }
+
+  static Future<bool> spend(int price) async {
+    if (coins.value < price) return false;
+    coins.value -= price;
+    await _save();
+    return true;
+  }
+
   /// Spend coins on an item. Returns false if there aren't enough.
   static Future<bool> buy(String id, int price) async {
     if (owns(id)) return true;

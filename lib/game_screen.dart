@@ -35,6 +35,8 @@ import 'shot_fx.dart';
 import 'drones.dart';
 import 'drone_data.dart';
 import 'world.dart';
+import 'season.dart';
+import 'season_screen.dart' show SeasonLine;
 import 'soldiers.dart';
 import 'token.dart';
 import 'turn.dart';
@@ -122,6 +124,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   Gear _throwing = Gear.frag; // what that button throws
   final _tac = Tactics();
   bool _tray = false;
+  double _trayT = 0; // seconds the bag has been open
+  int _seasonWon = 0;
   ui.Image? _cloud, _helper;
   final List<KillFx> _killFx = [];
   Landing? _landing; // SOLO: where it would land
@@ -427,7 +431,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       : 0).clamp(0, 400);
 
   /// What the run paid in the end, with the bonuses already given on the way.
-  int _paySolo() => widget.trial == null ? _bonusPaid + Wallet.earn(_soloCoins) : 0;
+  int _paySolo() {
+    if (widget.trial == null) _seasonWon = Season.played({'solo': _soloKilled, 'wave': _soloWave, 'head': _heads}, Season.forSolo(_soloKilled, _soloWave), solo: true);
+    return widget.trial == null ? _bonusPaid + Wallet.earn(_soloCoins) : 0;
+  }
 
   void _saveBest() {
     if (_soloWave <= _bestWave) return;
@@ -498,6 +505,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
     final playing = _s == null && !_paused && !_showResults && _soloHp > 0 && _cam != null && _motionReady;
     if (_solo) _droneSounds(dt, playing);
+    if (_tray && (_trayT += dt) > 5) _tray = false;
     _tacTick(dt, playing);
     if (playing && !_tac.stun.on) {
       if (_sol) {
@@ -548,6 +556,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _stopFire();
         _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won);
         Progress.add(_xpWon);
+        _seasonWon = Season.played({'match': 1, 'win': won ? 1 : 0, 'hit': _hits, 'head': _heads}, _xpWon);
         _s!.finish(shots: _shots, landed: _hits, heads: _heads).catchError((_) {});
         _coinsWon = Wallet.earn(_paid(me, won));
       }
@@ -882,6 +891,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _lastShot = now;
     _ammo[w.id] = _ammo[w.id]! - 1;
     _shots++;
+    _tray = false; // out of the way of the fight
     Sfx.instance.play(w.id);
     if (_rare != null) Sfx.instance.play('sig_${_rare.id}', volume: w.auto ? .4 : .75);
     Buzz.gun(w.id);
@@ -1180,10 +1190,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   bool _spend(Gear g) {
     if (g == Gear.frag && _freeFrag) {
       _grenades--;
+      Season.played(const {'gear': 1}, 0);
       return true;
     }
     if (!_tac.canUse || !Wallet.take(g)) return false;
     _tac.used++;
+    Season.played(const {'gear': 1}, 0);
     return true;
   }
 
@@ -1558,12 +1570,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       headline: s.winner == null ? '' : (s.teams ? t(s.winner == 'A' ? 'reds_won' : 'blues_won') : t('won', [s.players[s.winner]?.name ?? ''])),
       players: [
         for (final p in list)
-          VictoryRow(name: p.name, me: p.id == s.myId, onPodium: !s.teams || p.team == s.winner, score: p.score(s.mode), kills: p.kills, hits: p.hits, deaths: p.deaths, accuracy: p.accuracy, byKills: s.mode == GameMode.hp),
+          VictoryRow(name: p.name, me: p.id == s.myId, onPodium: !s.teams || p.team == s.winner, score: p.score(s.mode), kills: p.kills, hits: p.hits, deaths: p.deaths, accuracy: p.accuracy, byKills: s.mode == GameMode.hp, frame: p.frame),
       ],
       nemesis: foe?.name,
       xpWon: _xpWon,
       xp: Progress.xp.value,
       coins: _coinsWon,
+      seasonWon: _seasonWon,
+      win: (s.players[s.winner] ?? list.where((p) => p.team == s.winner).firstOrNull)?.win ?? '',
       asked: me?.again ?? false,
       want: r.want,
       all: r.all,
@@ -1659,14 +1673,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             const SizedBox(width: 28),
             Expanded(
               flex: 2,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+              child: FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 _stat(Icons.gps_fixed, '$_hits', t('hits')),
                 _stat(Icons.percent, '$acc%', t('accuracy')),
                 _stat(Icons.whatshot, '$_heads', t('headshots')),
                 _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', t('time')),
                 _stat(_sol ? Icons.person : Icons.flight, '$_soloKilled', t(_sol ? 'soldiers_down' : 'waves_down', [_soloWave, _bestWave])),
                 _stat(Icons.toll, '+$_coinsWon', t('coins')),
-              ]),
+                if (Season.on && widget.trial == null) SizedBox(width: 260, child: SeasonLine(won: _seasonWon)),
+              ])),
             ),
           ]),
         ),
@@ -1912,7 +1927,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               key: const ValueKey('bag'),
               left: 37 + pad.left + 60 + 22,
               bottom: size.height * 0.1 + 86,
-              child: GearTray(open: _tray, ready: _tac.canUse, items: _bag, picked: _throwing, onToggle: () => _tray = !_tray, onPick: _pick),
+              child: GearTray(open: _tray, ready: _tac.canUse, items: _bag, picked: _throwing, onToggle: () {
+                _tray = !_tray;
+                _trayT = 0;
+              }, onPick: _pick),
             ),
           if (_s?.grenades ?? true)
             Positioned(

@@ -15,7 +15,7 @@ void main() {
     expect(Economy.pay(100, thisWeek: 240, thisSeason: 0), 10);
     expect(Economy.pay(100, thisWeek: 250, thisSeason: 0), 0);
     expect(Economy.pay(100, thisWeek: 900, thisSeason: 0), 0);
-    expect(Economy.pay(100, thisWeek: 0, thisSeason: 1990), 10);
+    expect(Economy.pay(100, thisWeek: 0, thisSeason: Economy.season - 10), 10);
     expect(Economy.pay(-5, thisWeek: 0, thisSeason: 0), 0);
   });
 

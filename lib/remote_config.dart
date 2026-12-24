@@ -8,6 +8,7 @@ import 'combat.dart';
 import 'gear.dart';
 import 'match.dart';
 import 'progress.dart';
+import 'season.dart';
 import 'signature.dart';
 
 /// Everything the admin dashboard can change without a new app version:
@@ -88,6 +89,7 @@ class RC {
     if (m['gear'] is Map) GearRule.apply(m['gear'] as Map);
     if (m['guns'] is Map) Signature.apply(m['guns'] as Map);
     if (m['economy'] is Map) Economy.apply(m['economy'] as Map);
+    if (m['seasons'] is Map) Season.apply(m['seasons'] as Map);
     final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
     adsEnabled = _v(ad, 'enabled', adsEnabled);
     interstitialEvery = _v(ad, 'interstitialEvery', interstitialEvery);

@@ -40,6 +40,7 @@ flutter:
     - assets/anim/phoenix/
     - assets/anim/storm/
     - assets/anim/void/
+    - assets/anim/venom/
     - assets/gear/
     - assets/soldier/
     - assets/menu/

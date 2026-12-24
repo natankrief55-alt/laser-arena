@@ -13,6 +13,7 @@ import 'gear.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
 import 'remote_config.dart';
+import 'settings.dart';
 import 'signature.dart';
 import 'weapons.dart';
 
@@ -71,6 +72,7 @@ class PlayerState {
   final String team;
   final double hp, shield;
   final List<String> worn; // rare guns they carry
+  final String frame, win; // their card's frame and their way to celebrate
   final int hits, kills, deaths, hitsTaken;
   final bool alive, online;
   final int respawnAt;
@@ -102,6 +104,8 @@ class PlayerState {
     this.heads = 0,
     this.shield = 0,
     this.worn = const [],
+    this.frame = '',
+    this.win = '',
   });
 
   /// Their rare version of gun number [i], if they have one.
@@ -120,6 +124,8 @@ class PlayerState {
         again: m['again'] == true,
         shield: ((m['shield'] ?? 0) as num).toDouble(),
         worn: '${m['worn'] ?? ''}'.split(',').where((x) => x.isNotEmpty).toList(),
+        frame: '${m['frame'] ?? ''}',
+        win: '${m['win'] ?? ''}',
         shots: ((m['shots'] ?? 0) as num).toInt(),
         landed: ((m['landed'] ?? 0) as num).toInt(),
         heads: ((m['heads'] ?? 0) as num).toInt(),
@@ -192,6 +198,8 @@ class MatchSession extends ChangeNotifier {
         'online': true,
         'respawnAt': 0,
         'worn': Loadout.worn.join(','),
+        'frame': Settings.frame,
+        'win': Settings.win,
       };
 
   static Future<MatchSession> create({
@@ -240,7 +248,7 @@ class MatchSession extends ChangeNotifier {
     final b = ps.length - a;
     final existing = ps[Net.myId];
     if (existing is Map) {
-      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true, 'worn': Loadout.worn.join(',')});
+      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win});
     } else {
       await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
     }

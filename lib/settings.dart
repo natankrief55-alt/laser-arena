@@ -14,9 +14,17 @@ class Settings {
   static double musicLevel = .6, ambienceLevel = .5;
   static bool smallRoom = true; // SOLO at home: enemies close by
   static int laser = 0;
-  static const laserColors = [Color(0xFFFF3B3B), Color(0xFF39FF88), Color(0xFF3BC9FF), Color(0xFFFFD23B), Color(0xFFD03BFF)];
-  static List<String> get laserNames => [t('red'), t('green'), t('cyan'), t('yellow'), t('purple')];
+  static const laserColors = [Color(0xFFFF3B3B), Color(0xFF39FF88), Color(0xFF3BC9FF), Color(0xFFFFD23B), Color(0xFFD03BFF), Color(0xFFB4FF1E), Color(0xFFFF4F9A)];
+
+  /// Colours from here on come only from a season pass.
+  static const seasonLaser = 5;
+  static List<String> get laserNames => [t('red'), t('green'), t('cyan'), t('yellow'), t('purple'), t('lime'), t('pink')];
   static Color get laserColor => laserColors[laser.clamp(0, laserColors.length - 1)];
+
+  /// The frame of the player's card and the winner's celebration, both seen
+  /// by everyone in the match. Empty: the plain one.
+  static const frames = ['acid', 'gold'], wins = ['venom'];
+  static String frame = '', win = '';
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -28,6 +36,8 @@ class Settings {
     ambienceLevel = p.getDouble('ambienceLevel') ?? .5;
     smallRoom = p.getBool('smallRoom') ?? true;
     laser = p.getInt('laser') ?? 0;
+    frame = p.getString('frame') ?? '';
+    win = p.getString('win') ?? '';
     // the sounds were mixed anew: levels chosen for the old mix no longer fit
     if (p.getInt('mix') != 2) {
       volume = 1;
@@ -48,6 +58,8 @@ class Settings {
     await p.setDouble('ambienceLevel', ambienceLevel);
     await p.setBool('smallRoom', smallRoom);
     await p.setInt('laser', laser);
+    await p.setString('frame', frame);
+    await p.setString('win', win);
   }
 }
 

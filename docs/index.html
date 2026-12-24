@@ -66,6 +66,7 @@ tr:hover td{background:#ffffff05}
     <div class="item" data-p="store">💰 חנות ומחירים</div>
     <div class="item" data-p="combat">🎯 קרב</div>
     <div class="item" data-p="gear">🎒 ציוד ונשקים</div>
+    <div class="item" data-p="season">🏅 עונות</div>
     <div class="item" data-p="rewards">🎁 תגמולים</div>
     <div class="item" data-p="ads">📺 פרסומות</div>
     <div class="item" data-p="msg">📣 הודעות ואירועים</div>
@@ -148,7 +149,8 @@ tr:hover td{background:#ffffff05}
         <div class="card"><h2>נשקי חתימה (מטבעות)</h2><div class="row">
           <div><label>Phoenix (רובה)</label><input type="number" id="n-phoenix"></div>
           <div><label>Storm (צלף)</label><input type="number" id="n-storm"></div>
-          <div><label>Void (אקדח)</label><input type="number" id="n-void"></div></div><div class="row">
+          <div><label>Void (אקדח)</label><input type="number" id="n-void"></div>
+          <div><label>Venom (רובה ציד, 0 = רק בעונה)</label><input type="number" id="n-venom"></div></div><div class="row">
           <div><label>שדרוג לרמה 2</label><input type="number" id="n-up2"></div>
           <div><label>לרמה 3</label><input type="number" id="n-up3"></div>
           <div><label>לרמה 4</label><input type="number" id="n-up4"></div>
@@ -161,6 +163,27 @@ tr:hover td{background:#ffffff05}
           <div><label>מחיר חבילת פתיחה</label><input type="number" id="e-starterPrice"></div></div>
           <p class="note" id="e-note" style="margin-top:12px"></p></div>
       </div>
+    </section>
+
+    <!-- season -->
+    <section id="p-season" class="hide">
+      <div class="top"><h1>פס העונה</h1><div style="display:flex;gap:8px"><button id="next-season" class="ghost">התחלת עונה חדשה</button><button id="save-season" class="ok">שמירה ופרסום</button></div></div>
+      <div class="card">
+        <div class="switch"><input type="checkbox" id="z-on"><b>העונה פעילה</b><span class="muted">כבוי: השחקנים לא צוברים נקודות ולא קונים פרימיום, אבל עדיין יכולים לקחת פרסים שהרוויחו</span></div>
+        <div class="row">
+          <div><label>מספר עונה</label><input id="z-id" disabled></div>
+          <div><label>שם העונה</label><input id="z-name" maxlength="16"></div>
+          <div><label>מחיר פרימיום (מטבעות)</label><input type="number" id="z-price"></div></div>
+        <div class="row">
+          <div><label>נקודות לרמה הראשונה</label><input type="number" id="z-base"></div>
+          <div><label>תוספת לכל רמה</label><input type="number" id="z-step"></div>
+          <div><label>כניסה יומית</label><input type="number" id="z-loginXp"></div>
+          <div><label>משימה יומית</label><input type="number" id="z-dailyXp"></div>
+          <div><label>משימה שבועית</label><input type="number" id="z-weeklyXp"></div>
+          <div><label>תקרת אימון ליום</label><input type="number" id="z-soloCap"></div>
+          <div><label>תקרת משחק ליום</label><input type="number" id="z-dayCap"></div></div>
+        <p class="note" id="z-note" style="margin-top:12px"></p></div>
+      <div class="card" style="margin-top:14px"><h2>פרסים לכל רמה</h2><div style="overflow-x:auto"><table id="z-table"></table></div></div>
     </section>
 
     <!-- rewards -->
@@ -297,13 +320,20 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
 const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
 const GEAR = { smoke: 'רימון עשן', frag: 'רימון רסס', flash: 'רימון הלם', emp: 'פולס EMP', shield: 'לוח מגן', medkit: 'ערכת עזרה', drone: 'רחפן תקיפה', radar: 'סורק אויבים' };
 const POWER = { shield: 'סופג (% מהחיים)', medkit: 'מחזירה (% מהחיים)', drone: 'נזק לירייה (% מהחיים)' };
+const LASERS = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול', 'ליים (עונה)', 'ורוד (עונה)'], GUNS = { phoenix: 'Phoenix', storm: 'Storm', void: 'Void', venom: 'Venom' };
+const PRIZES = { '': 'ללא', coins: 'מטבעות', ...Object.fromEntries(Object.entries(GEAR).map(([k, v]) => ['gear:' + k, v])), ...Object.fromEntries(LASERS.slice(1).map((n, i) => ['laser:' + (i + 1), 'לייזר ' + n])),
+  ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['gun:' + k, 'נשק ' + v])), ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['up:' + k, 'שדרוג ' + v])), 'frame:acid': 'מסגרת חומצה', 'frame:gold': 'מסגרת זהב', 'win:venom': 'ניצחון רעיל' };
+const rowOf = (s) => Object.fromEntries(s.split(';').map((e) => ['l' + e.split(' ')[0], e.split(' ')[1]]));
+const FREE = '1 gear:smoke:1;3 coins:10;5 gear:frag:1;8 coins:15;10 gear:medkit:1;13 coins:15;15 gear:flash:1;18 coins:15;20 gear:shield:1;23 coins:20;25 gear:radar:1;28 coins:20;30 gear:emp:1;33 coins:20;35 gear:smoke:2;38 coins:25;40 gear:drone:1;43 coins:25;45 gear:medkit:2;48 coins:35;50 laser:6', PREMIUM = '1 laser:5;2 gear:smoke:2;3 coins:20;4 gear:medkit:2;5 frame:acid;6 gear:frag:3;7 coins:20;8 gear:flash:2;9 gear:radar:2;10 gear:drone:1;11 coins:20;12 gear:shield:2;13 gear:emp:2;14 gear:smoke:3;15 gun:venom;16 coins:20;17 gear:frag:3;18 gear:medkit:2;19 gear:flash:2;20 up:venom;21 coins:20;22 gear:radar:2;23 gear:drone:1;24 gear:smoke:3;25 win:venom;26 coins:20;27 gear:shield:2;28 gear:emp:2;29 gear:frag:3;30 up:venom;31 coins:20;32 gear:medkit:3;33 gear:flash:3;34 gear:radar:3;35 gear:drone:2;36 coins:30;37 gear:smoke:3;38 gear:shield:2;39 gear:emp:2;40 up:venom;41 coins:30;42 gear:frag:5;43 gear:medkit:3;44 gear:drone:2;45 up:venom;46 coins:50;47 gear:shield:3;48 gear:emp:3;49 coins:100;50 frame:gold';
+const SEASON = { name: 'VENOM', price: 1200, base: 350, step: 14, loginXp: 100, dailyXp: 150, weeklyXp: 600, soloCap: 500, dayCap: 4000 };
 let config = {};
 const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
   rewards: { kill: 10, hit: 2, win: 60, play: 15, xpKill: 40, xpHit: 4, xpWin: 150, xpPlay: 60 },
   gear: { perLife: 4, off5: .1, off10: .2, smoke: { price: 30, secs: 7 }, frag: { price: 25 }, flash: { price: 30, secs: 3.5 }, emp: { price: 40, secs: 5 }, shield: { price: 35, power: .3 }, medkit: { price: 25, power: .4 }, drone: { price: 60, secs: 14, power: .03 }, radar: { price: 25, secs: 8 } },
-  guns: { phoenix: 1800, storm: 2000, void: 1400, up2: 150, up3: 250, up4: 350, up5: 500 },
-  economy: { weekly: 250, season: 2000, seasonId: 1, dealOff: .35, starterPrice: 90 },
+  guns: { phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500 },
+  economy: { weekly: 250, season: 1700, seasonId: 1, dealOff: .35, starterPrice: 90 },
+  seasons: { active: 1, on: true },
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
@@ -331,6 +361,7 @@ function fillForms() {
   for (const k in DEF.guns) $('n-' + k).value = config.guns[k];
   for (const k in DEF.economy) $('e-' + k).value = k === 'dealOff' ? Math.round(config.economy[k] * 100) : config.economy[k];
   econNote();
+  fillSeason();
   const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
@@ -359,6 +390,48 @@ function readGear() {
   for (const x in GEAR) { g[x] = {}; for (const k in DEF.gear[x]) g[x][k] = k === 'power' ? num('g-' + x + '-power') / 100 : num('g-' + x + '-' + k); }
   return g;
 }
+// season: config/seasons = { active, on, s1: { name, price, ..., free: { l1: 'gear:smoke:1' }, premium: {...} } }
+const seasonNow = () => ({ ...SEASON, free: rowOf(FREE), premium: rowOf(PREMIUM), ...(config.seasons['s' + config.seasons.active] || {}) });
+const split = (p) => { const a = (p || '').split(':'); return a[0] === 'coins' ? ['coins', +a[1]] : a[0] === 'gear' ? ['gear:' + a[1], +(a[2] || 1)] : [a.slice(0, 2).join(':'), 1]; };
+const hasCount = (k) => k === 'coins' || k.startsWith('gear:');
+function fillSeason() {
+  const s = seasonNow();
+  $('z-on').checked = config.seasons.on !== false; $('z-id').value = config.seasons.active;
+  for (const k in SEASON) $('z-' + k).value = s[k];
+  const cell = (row, l) => { const [k, n] = split((s[row] || {})['l' + l]); return `<td><div style="display:flex;gap:6px"><select id="z-${row}-${l}">${Object.entries(PRIZES).map(([v, t]) => `<option value="${v}"${v === k ? ' selected' : ''}>${t}</option>`).join('')}</select><input type="number" min="1" id="z-${row}-${l}-n" style="width:76px" value="${n || 1}"></div></td>`; };
+  $('z-table').innerHTML = '<tr><th>רמה</th><th>חינם</th><th>פרימיום</th></tr>' + Array.from({ length: 50 }, (_, i) => `<tr><td><b>${i + 1}</b></td>${cell('free', i + 1)}${cell('premium', i + 1)}</tr>`).join('');
+  document.querySelectorAll('#p-season input, #p-season select').forEach((i) => i.oninput = seasonNote);
+  seasonNote();
+}
+function readSeason() {
+  const s = { name: $('z-name').value.trim() || SEASON.name };
+  for (const k in SEASON) if (k !== 'name') s[k] = num('z-' + k);
+  for (const row of ['free', 'premium']) {
+    s[row] = {};
+    for (let l = 1; l <= 50; l++) { const k = $(`z-${row}-${l}`).value, n = Math.max(1, Math.round(num(`z-${row}-${l}-n`))); if (k) s[row]['l' + l] = hasCount(k) ? k + ':' + n : k; }
+  }
+  return s;
+}
+function seasonNote() {
+  const s = readSeason(), all = 49 * s.base + s.step * 1225, coins = (r) => Object.values(r).filter((p) => p.startsWith('coins:')).reduce((a, p) => a + +p.split(':')[1], 0);
+  for (const row of ['free', 'premium']) for (let l = 1; l <= 50; l++) $(`z-${row}-${l}-n`).style.visibility = hasCount($(`z-${row}-${l}`).value) ? 'visible' : 'hidden';
+  $('z-note').textContent = 'עד רמה 50 צריך ' + fmt(all) + ' נקודות, בערך ' + Math.ceil(all / 1500) + ' ימים של שחקן פעיל. מטבעות בפס: ' + coins(s.free) + ' בחינם (נספרים בתקרת המטבעות), ' + coins(s.premium) + ' בפרימיום.';
+}
+$('save-season').onclick = async () => {
+  const s = readSeason();
+  if (!(s.price > 0 && s.base >= 10)) return toast('מחיר ונקודות לרמה חייבים להיות גדולים מאפס', true);
+  config.seasons = { ...config.seasons, on: $('z-on').checked, ['s' + config.seasons.active]: s };
+  await save('seasons', config.seasons);
+};
+$('next-season').onclick = async () => {
+  const n = config.seasons.active + 1;
+  if (!confirm('להתחיל את עונה ' + n + '? כל השחקנים יתחילו מרמה 1 והפרימיום ייסגר. פרסים שהרוויחו ולא לקחו יינתנו להם אוטומטית. גם תקרת המטבעות מתאפסת.')) return;
+  // the old season stays saved; the new one starts as its copy, to be edited
+  const s = readSeason();
+  config.seasons = { ...config.seasons, active: n, on: true, ['s' + (n - 1)]: s, ['s' + n]: { ...s, name: 'SEASON ' + n } };
+  config.economy = { ...config.economy, seasonId: n };
+  await save('economy', config.economy); await save('seasons', config.seasons); fillForms();
+};
 function econNote() {
   // what the season's free coins are worth, by the 1,000-2,000 coin pack
   const p = config.store.packs.find((x) => x.coins >= 1000) || config.store.packs[0], one = p.price / p.coins;
@@ -367,7 +440,7 @@ function econNote() {
 document.querySelectorAll('#p-gear input').forEach((i) => i.addEventListener('input', econNote));
 $('save-gear').onclick = async () => {
   const g = readGear(), n = Object.fromEntries(Object.keys(DEF.guns).map((k) => [k, num('n-' + k)])), e = Object.fromEntries(Object.keys(DEF.economy).map((k) => [k, k === 'dealOff' ? num('e-dealOff') / 100 : num('e-' + k)]));
-  if (Object.keys(GEAR).some((x) => !(g[x].price > 0)) || Object.values(n).some((v) => !(v > 0)) || !(e.starterPrice > 0)) return toast('כל המחירים חייבים להיות גדולים מאפס', true);
+  if (Object.keys(GEAR).some((x) => !(g[x].price > 0)) || Object.entries(n).some(([k, v]) => k !== 'venom' && !(v > 0)) || !(e.starterPrice > 0)) return toast('כל המחירים חייבים להיות גדולים מאפס', true);
   await save('gear', g); await save('guns', n); await save('economy', e);
 };
 document.querySelectorAll('#p-combat input').forEach((i) => i.oninput = combatNote);
