@@ -1,0 +1,4 @@
+People, clothes and movement: Microsoft Rocketbox Avatar Library, MIT License, Copyright (c) 2020 Microsoft
+(licence text: assets/soldier/CREDITS.txt; flags and unit badges removed, commander's uniform recoloured).
+Radio post, crates, barriers, places, ground and rock surfaces of the maps: Poly Haven (polyhaven.com), CC0 1.0.
+Rifles: assets/weapons/CREDITS.txt. Rendered in Blender with ci/ops.

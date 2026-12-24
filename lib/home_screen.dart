@@ -12,6 +12,8 @@ import 'i18n.dart';
 import 'language_screen.dart';
 import 'loadout_screen.dart';
 import 'match.dart';
+import 'operations.dart';
+import 'operations_screen.dart';
 import 'progress.dart';
 import 'remote_config.dart';
 import 'reveal.dart';
@@ -58,6 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     Bgm.instance.enter(this, Scene.menu);
     Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load()]).then((_) async {
+      await Ops.load();
       await Season.load(); // gives rewards, so the wallet comes first
       if (mounted) setState(() {});
       final p = await SharedPreferences.getInstance();
@@ -126,26 +129,58 @@ class _HomeScreenState extends State<HomeScreen> {
     return false;
   }
 
-  void _soloPick() {
+  (int, int) _best = (0, 0); // waves reached against soldiers and drones
+
+  void _operations({bool feats = false}) {
     if (_needName() || _blocked()) return;
+    Navigator.of(context)
+        .push(MaterialPageRoute(
+            builder: (_) => OperationsScreen(
+                  feats: feats,
+                  play: (op) => Navigator.of(context).push<Op>(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected, op: op))),
+                )))
+        .then((_) => mounted ? setState(() {}) : null);
+  }
+
+  Future<void> _soloPick() async {
+    if (_needName() || _blocked()) return;
+    final p = await SharedPreferences.getInstance();
+    _best = (p.getInt('bestWaveSoldiers') ?? 0, p.getInt('bestWave') ?? 0);
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
         backgroundColor: kNavy,
         shape: const RoundedRectangleBorder(),
         child: SizedBox(
-          width: 600,
-          height: 340,
+          width: 640,
+          height: 346,
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(t('solo_training'), style: title(32 * Lang.k)),
-              Text(t('solo_hint'), style: rubik(12, color: Colors.white60, w: FontWeight.w400)),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               const RoomPicker(),
               const SizedBox(height: 10),
               Expanded(
                 child: Row(children: [
+                  if (Ops.on) ...[
+                    Expanded(
+                      flex: 2,
+                      child: Tap(
+                        onTap: () {
+                          Navigator.of(ctx).pop();
+                          _operations();
+                        },
+                        child: GlossCard(
+                          colors: const [Color(0xFFFFC44D), Color(0xFF7A5210)],
+                          image: 'assets/ops/job_boss.webp',
+                          child: CardLabel(t('operations'), size: 36, sub: t('ops_sub', [Ops.next.chapter, Ops.allStars, Ops.all.length * 3])),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
                     child: Tap(
                       onTap: () {
@@ -155,7 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: GlossCard(
                         colors: const [Color(0xFFB08A4A), Color(0xFF4A2A14)],
                         image: 'assets/menu/solo.webp',
-                        child: CardLabel(t('soldiers'), size: 26),
+                        child: CardLabel(t('soldiers'), size: 24, sub: t('survival', [_best.$1])),
                       ),
                     ),
                   ),
@@ -169,7 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: GlossCard(
                         colors: const [Color(0xFF9A4A34), Color(0xFF7A2214)],
                         image: 'assets/menu/drones.webp',
-                        child: CardLabel(t('drones'), size: 26),
+                        child: CardLabel(t('drones'), size: 24, sub: t('survival', [_best.$2])),
                       ),
                     ),
                   ),
@@ -911,18 +946,34 @@ class _StandingsTab extends StatefulWidget {
 }
 
 class _StandingsTabState extends State<_StandingsTab> {
+  static const _by = [('kills', 'rank_fights'), ('waveS', 'soldiers'), ('waveD', 'drones')];
+  String _key = 'kills';
   late Future<List<Map<String, dynamic>>> _f = Standings.top();
 
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Tag(t('all_time'), color: kGo),
-        const SizedBox(width: 10),
-        Text(t('top50'), style: teko(14 * Lang.k, color: Colors.white60, w: FontWeight.w500)),
+        for (final (k, name) in _by)
+          Tap(
+            onTap: () => setState(() {
+              _key = k;
+              _f = Standings.top(k);
+            }),
+            child: Container(
+              height: 28,
+              alignment: Alignment.center,
+              margin: const EdgeInsetsDirectional.only(end: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              color: k == _key ? kGo : kPanelHi,
+              child: Text(t(name), style: title(16 * Lang.k)),
+            ),
+          ),
+        const SizedBox(width: 6),
+        Flexible(child: Text(t('top50'), maxLines: 1, overflow: TextOverflow.ellipsis, style: teko(14 * Lang.k, color: Colors.white60, w: FontWeight.w500))),
         const Spacer(),
         Tap(
-          onTap: () => setState(() => _f = Standings.top()),
+          onTap: () => setState(() => _f = Standings.top(_key)),
           child: Container(color: kPanelHi, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), child: Text(t('refresh'), style: title(16 * Lang.k))),
         ),
       ]),
@@ -948,9 +999,9 @@ class _StandingsTabState extends State<_StandingsTab> {
                   child: Row(textDirection: TextDirection.ltr, children: [
                     SizedBox(width: 34, child: Text('${i + 1}', style: title(18, color: i < 3 ? const Color(0xFFFFC83D) : Colors.white70))),
                     Expanded(child: Text((r['name'] as String).toUpperCase(), style: title(18))),
-                    Text(t('wins_n', [r['wins'] ?? 0]), style: teko(14 * Lang.k, color: Colors.white54, w: FontWeight.w500)),
+                    if (_key == 'kills') Text(t('wins_n', [r['wins'] ?? 0]), style: teko(14 * Lang.k, color: Colors.white54, w: FontWeight.w500)),
                     const SizedBox(width: 16),
-                    SizedBox(width: 70, child: Text('${r['kills']} K', textAlign: TextAlign.right, style: title(18, color: kMint))),
+                    SizedBox(width: 90, child: Text(_key == 'kills' ? '${r['kills']} K' : t('wave', [r[_key]]), textDirection: _key == 'kills' ? null : Lang.direction, textAlign: TextAlign.right, style: title(18 * (_key == 'kills' ? 1 : Lang.k), color: kMint))),
                   ]),
                 );
               },

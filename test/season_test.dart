@@ -123,7 +123,7 @@ void main() {
   });
 
   test('missions change, and most can be done alone', () {
-    const alone = {'solo', 'head', 'wave', 'gear'};
+    const alone = {'solo', 'head', 'wave', 'gear', 'ops'};
     final seen = <String>{};
     for (var d = 0; d < 12; d++) {
       Season.played(const {}, 0, now: monday.add(Duration(days: d)));

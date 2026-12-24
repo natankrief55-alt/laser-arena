@@ -8,6 +8,7 @@ import 'combat.dart';
 import 'gear.dart';
 import 'i18n.dart';
 import 'match.dart';
+import 'operations.dart';
 import 'progress.dart';
 import 'season.dart';
 import 'signature.dart';
@@ -90,6 +91,7 @@ class RC {
     if (m['gear'] is Map) GearRule.apply(m['gear'] as Map);
     if (m['guns'] is Map) Signature.apply(m['guns'] as Map);
     if (m['economy'] is Map) Economy.apply(m['economy'] as Map);
+    if (m['operations'] is Map) Ops.apply(m['operations'] as Map);
     if (m['seasons'] is Map) Season.apply(m['seasons'] as Map);
     final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
     adsEnabled = _v(ad, 'enabled', adsEnabled);

@@ -110,6 +110,14 @@ class Wallet {
     await addCoins(n);
   }
 
+  /// Things of worth [n] that were given for free: they come off what this
+  /// season still pays in coins, so the two together stay under its limit.
+  static void countWorth(int n) {
+    _turnWeek();
+    _seasonGot += n;
+    _save();
+  }
+
   // ---- tactical items
 
   static int stock(Gear g) => _stock[g.name] ?? 0;

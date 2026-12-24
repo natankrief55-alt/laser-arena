@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'drones.dart' show DroneDrill, LookHint, blastDamage, drawEdgeMarker, drawMarker, lookHint, markerRoom;
 import 'soldier_data.dart';
 import 'light.dart';
+import 'orders.dart';
+import 'props.dart';
 import 'world.dart';
 
 /// What the soldier is doing right now.
@@ -97,20 +99,35 @@ class SoldierDrill {
   double get _speed => small ? 2.6 : runSpeed;
 
   final math.Random _rng;
-  SoldierDrill([int? seed, this.small = false]) : _rng = math.Random(seed);
+  SoldierDrill([int? seed, this.small = false, this.orders, this.mercy = 1]) : _rng = math.Random(seed);
+
+  /// A mission of the campaign; null: endless waves.
+  final Orders? orders;
+  final double mercy;
+  int get level => orders == null ? wave : orders!.level + (wave - 1) ~/ 2;
+  bool get over => orders != null && wave >= orders!.waves.length && _toSpawn == 0 && !_bossDue && !soldiers.any((s) => s.alive);
+  int get toGo {
+    final o = orders;
+    if (o == null) return 0;
+    final later = [for (var i = wave; i < o.waves.length; i++) o.waves[i]].fold(0, (a, n) => a + n);
+    return later + _toSpawn + soldiers.where((s) => s.alive).length + (_bossDue || (o.boss && wave < o.waves.length) ? 1 : 0);
+  }
 
   final List<Soldier> soldiers = [];
   final List<Cover> covers = [];
   int wave = 0, killed = 0;
   double hp = maxHp, waveBanner = 0;
   int _toSpawn = 0, _ids = 0;
-  bool _bossDue = false;
+  bool _bossDue = false, _called = false;
+  Soldier? get boss => soldiers.where((s) => s.boss && s.alive).firstOrNull;
   double _spawnIn = 0, _nextWaveIn = 1.2;
   final _middle = Front(); // follows the player's turns
   double? get _front => _middle.yaw;
+  double? get front => _front;
   int _coverIds = 0;
 
-  bool get bossWave => wave > 0 && wave % 5 == 0;
+  bool get bossWave => orders == null ? wave > 0 && wave % 5 == 0 : orders!.boss && wave == orders!.waves.length;
+  int get _together => orders?.together ?? togetherFor(wave);
   static int countFor(int w) => math.min(12, 2 + (w * .7).floor());
   static int togetherFor(int w) => math.min(4, 1 + (w + 1) ~/ 3);
 
@@ -133,11 +150,11 @@ class SoldierDrill {
     }
     final alive = soldiers.where((s) => s.alive).length;
     if (_toSpawn == 0 && !_bossDue && alive == 0) {
-      _nextWaveIn -= dt;
+      if (!over) _nextWaveIn -= dt;
       if (_nextWaveIn <= 0) _startWave();
-    } else if ((_toSpawn > 0 || _bossDue) && alive < togetherFor(wave)) {
+    } else if ((_toSpawn > 0 || _bossDue) && alive < _together) {
       _spawnIn -= dt;
-      if (_spawnIn <= 0 && _spawn(view.yaw)) _spawnIn = math.max(.8, 2.2 - wave * .08);
+      if (_spawnIn <= 0 && _spawn(view.yaw)) _spawnIn = math.max(.8, 2.2 - level * .08);
     }
     for (final s in soldiers) {
       s.t += dt;
@@ -154,7 +171,7 @@ class SoldierDrill {
     if (wave > 0) hp = math.min(maxHp, hp + 45);
     wave++;
     waveBanner = 2.6;
-    _toSpawn = countFor(wave);
+    _toSpawn = orders == null ? countFor(wave) : orders!.waves[wave - 1];
     _bossDue = bossWave;
     _spawnIn = 1.0;
     _nextWaveIn = 2.4;
@@ -165,11 +182,11 @@ class SoldierDrill {
 
   /// Fills up the covers around the middle, clear of those already there.
   void _setCovers() {
-    final want = math.min(_spots.length, coversFor(wave));
+    final want = math.min(_spots.length, coversFor(level));
     for (final (a, near) in _spots) {
       if (covers.length >= want) return;
       if (covers.any((c) => angleDiff(c.yaw, a + _front!).abs() < 9)) continue;
-      final r = (a + _front!) * math.pi / 180, d = near * reachFor(wave, small);
+      final r = (a + _front!) * math.pi / 180, d = near * reachFor(level, small) * (orders?.far ?? 1);
       covers.add(Cover(_coverIds, _kinds[_coverIds % 3], math.sin(r) * d, math.cos(r) * d));
       _coverIds++;
     }
@@ -237,14 +254,14 @@ class SoldierDrill {
     // runs in from the side, a little further back
     final way = angleDiff(c.yaw, _front!) >= 0 ? 1.0 : -1.0;
     final r = (c.yaw + way * 16) * math.pi / 180, far = c.dist + (small ? .5 : 2.5);
-    final w = wave;
+    final w = level;
     final burst = math.min(4, 1 + (w + 1) ~/ 3) + (boss ? 2 : 0);
     final s = Soldier(
       id: _ids++,
       boss: boss,
       hp: ((58 + w * 7.0) * (boss ? 6 : 1)).round(),
       // a whole burst that lands costs about what one drone shot does
-      damage: DroneDrill.damageFor(w) * (boss ? 1.5 : 1.15) / burst + 1,
+      damage: DroneDrill.damageFor(w) * (boss ? 1.5 : 1.15) / burst * (orders?.hurt ?? 1) * mercy + 1,
       aimTime: math.min(1.9, 1.15 + w * .06),
       nerve: math.min(2.2, 1 + w * .07),
       burst: burst,
@@ -302,7 +319,7 @@ class SoldierDrill {
         if (s.t < s.wait) return;
         if (s.peeks >= 2 && _move(s)) return;
         s.peeks++;
-        s.low = _rng.nextDouble() < lowFor(wave);
+        s.low = _rng.nextDouble() < lowFor(level);
         _go(s, Act.rise);
       case Act.rise:
         if (s.t >= riseTime) _go(s, Act.aim);
@@ -320,7 +337,7 @@ class SoldierDrill {
           // the first round is aimed, the rest wander, more so from afar
           final first = s.shotsLeft == s.burst - 1;
           onShot(s, first || _rng.nextDouble() < (1.15 - s.dist * .055).clamp(.45, .9));
-        } else if (s.sinceShot > lingerFor(wave)) {
+        } else if (s.sinceShot > lingerFor(level)) {
           _duck(s);
         }
       case Act.duck:
@@ -356,6 +373,10 @@ class SoldierDrill {
     if (!s.alive) return false;
     s.hp -= damage;
     s.hitFlash = 1;
+    if (s.boss && orders != null && !_called && s.hp < s.maxHp / 2) {
+      _called = true; // half beaten, he calls for help
+      _toSpawn += 2;
+    }
     if (s.hp <= 0) {
       _go(s, Act.dead);
       s.cover.takenBy = null;
@@ -405,15 +426,6 @@ class SoldierDrill {
     }
   }
 
-  /// A standing thing on the screen: feet on the floor, upright in the room.
-  Standing? _stand(WorldView view, double yaw, double dist, double w, double h, double scale, [double sink = 0]) {
-    final foot = view.project(yaw, -math.atan2(eye, dist) * 180 / math.pi);
-    if (foot == null) return null;
-    final m = view.pixels(1, dist) * scale; // pixels per metre
-    if (foot.dx < -m * 3 || foot.dx > view.size.width + m * 3 || foot.dy < -m * 2 || foot.dy > view.size.height + m * 4) return null;
-    return Standing(foot, m, view.roll, w, h, sink);
-  }
-
   /// Metres he is lower than his picture shows.
   double _sink(Soldier s) => _deeper *
       switch (s.act) {
@@ -424,8 +436,8 @@ class SoldierDrill {
         _ => 0,
       };
 
-  Standing? placeOf(Soldier s, WorldView view) => _stand(view, s.yaw, s.dist, soldierCellW / soldierCellH * soldierTall, soldierTall, s.boss ? 1.1 : 1, _sink(s));
-  Standing? coverPlace(Cover c, WorldView view) => _stand(view, c.yaw, c.dist, coverCellW / coverCellH * soldierTall, soldierTall, 1);
+  Standing? placeOf(Soldier s, WorldView view) => standAt(view, s.yaw, s.dist, soldierCellW / soldierCellH * soldierTall, soldierTall, s.boss ? 1.1 : 1, _sink(s));
+  Standing? coverPlace(Cover c, WorldView view) => standAt(view, c.yaw, c.dist, coverCellW / coverCellH * soldierTall, soldierTall, 1);
 
   Offset? muzzleOf(Soldier s, WorldView view) {
     final (f, flip) = frameOf(s);
@@ -485,6 +497,15 @@ class SoldierDrill {
   }
 }
 
+/// A standing thing on the screen: feet on the floor, upright in the room.
+Standing? standAt(WorldView view, double yaw, double dist, double w, double h, double scale, [double sink = 0]) {
+  final foot = view.project(yaw, -math.atan2(SoldierDrill.eye, dist) * 180 / math.pi);
+  if (foot == null) return null;
+  final m = view.pixels(1, dist) * scale; // pixels per metre
+  if (foot.dx < -m * 3 || foot.dx > view.size.width + m * 3 || foot.dy < -m * 2 || foot.dy > view.size.height + m * 4) return null;
+  return Standing(foot, m, view.roll, w, h, sink);
+}
+
 /// Places a floor-standing sprite: metres right of and above its foot point.
 class Standing {
   final Offset foot;
@@ -518,22 +539,30 @@ class SoldierPainter extends CustomPainter {
   final Offset smear;
   final RoomLight? light;
   final EdgeInsets keep;
-  SoldierPainter(this.drill, this.view, this.soldier, this.cover, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom});
+  final List<Prop> props;
+  final Map<String, ui.Image> pics; // of the props, and 'elite' for the boss
+  SoldierPainter(this.drill, this.view, this.soldier, this.cover, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom, this.props = const [], this.pics = const {}});
 
   @override
   void paint(Canvas canvas, Size size) {
     final things = <(double, Object)>[
       for (final s in drill.soldiers) (s.dist, s),
       for (final c in drill.covers) (c.dist, c),
+      for (final p in props) (p.dist, p),
     ]..sort((a, b) => b.$1.compareTo(a.$1));
     for (final (_, o) in things) {
       if (o is Cover) {
         _cover(canvas, o);
+      } else if (o is Prop) {
+        o.paint(canvas, pics, view, _paint);
       } else {
         _body(canvas, o as Soldier);
       }
     }
     // light and markers stay readable over everything
+    for (final p in props) {
+      p.mark(canvas, size, view, keep);
+    }
     for (final s in drill.soldiers) {
       if (!s.alive) continue;
       final p = drill.placeOf(s, view), seen = (s.age / .5).clamp(0.0, 1.0); // he fades in, so does his marker
@@ -559,16 +588,7 @@ class SoldierPainter extends CustomPainter {
     }
   }
 
-  Paint _paint(double alpha, double least) {
-    final p = Paint()
-      ..filterQuality = FilterQuality.medium
-      ..colorFilter = light?.filter(least)
-      ..color = Color.fromRGBO(255, 255, 255, alpha);
-    if (smear.distance > 1.2) {
-      p.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
-    }
-    return p;
-  }
+  Paint _paint(double alpha, double least) => roomBrush(alpha, least, light, smear);
 
   void _cover(Canvas canvas, Cover c) {
     final img = cover, p = drill.coverPlace(c, view);
@@ -583,7 +603,7 @@ class SoldierPainter extends CustomPainter {
   }
 
   void _body(Canvas canvas, Soldier s) {
-    final img = soldier, p = drill.placeOf(s, view);
+    final elite = s.boss ? pics['elite'] : null, img = elite ?? soldier, p = drill.placeOf(s, view);
     if (img == null || p == null) return;
     final (f, flip) = drill.frameOf(s);
     final gone = s.alive ? 1.0 : (1 - (s.t - SoldierDrill.dieTime - .9) / .7).clamp(0.0, 1.0);
@@ -601,7 +621,7 @@ class SoldierPainter extends CustomPainter {
     if (flip) canvas.scale(-1, 1);
     final src = Rect.fromLTWH(f % soldierCols * soldierCellW, f ~/ soldierCols * soldierCellH, soldierCellW, soldierCellH);
     canvas.drawImageRect(img, src, p.rect, _paint(fade, .42));
-    if (s.boss) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = const ColorFilter.mode(Color(0x38A01010), BlendMode.srcATop));
+    if (s.boss && elite == null) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = const ColorFilter.mode(Color(0x38A01010), BlendMode.srcATop));
     if (s.hitFlash > .4) canvas.drawImageRect(img, src, p.rect, Paint()..colorFilter = ColorFilter.mode(Color.fromRGBO(255, 225, 190, (s.hitFlash - .4) * .7), BlendMode.srcATop));
     canvas.restore();
   }

@@ -7,8 +7,9 @@ A = sys.argv[sys.argv.index('--') + 1:]; W, OUT, SAMPLES, PCT = A[0], os.path.ab
 CW, CH, DIST, EYE = 420, 560, 7.0, 1.45
 rad = math.radians
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'real')); from rocket import load, WHO
-arm, PB, skin = load(os.environ.get("WHO", "03"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "real")); from rocket import load, WHO
+CIV = '_' in os.environ.get("WHO", ""); ELITE = bool(os.environ.get("ELITE"))
+arm, PB, skin = load(os.environ.get("WHO", "03"), *([1.0, (1, 1), (1, 1, 1)] if CIV else [1.04, (.12, .20), (.8, .86, 1), .16] if ELITE else []))
 upd = bpy.context.view_layer.update; AW = arm.matrix_world.copy()
 def rest():
     for b in arm.pose.bones: b.matrix_basis.identity()
@@ -81,6 +82,7 @@ def run(t, yaw, p):  # body from motion capture (Rocketbox, 23 frames a cycle), 
     h = P("Hips"); fw = P('Head') - h; lt = P('LeftUpLeg') - P('RightUpLeg'); face = V((lt.y, -lt.x, 0)).normalized()
     spin = R(Z, yaw) @ Q(Z, math.atan2(-Y.cross(face).z * -1, Y.dot(face)) * -1); m = arm.matrix_world; arm.matrix_world = M.Translation(V((.09 * math.sin(rad(yaw)), 0, 0))) @ spin.to_matrix().to_4x4() @ M.Translation(V((-h.x, -h.y, 0))) @ m; upd()
     look(dict(head=.85, nod=0), CAM); u = R(Z, yaw); sh = (P('RightArm') + P('LeftArm')) / 2; bob = math.sin(t * 4 * math.pi) * .012
+    if CIV: return
     place(sh + u @ V((.20, .10, -.10 + bob)), u @ V((-.62, .62, -.36)), 0); gx, gz, gy = GD(X), GD(Z), GD(Y)
     ik('RightArm', 'RightForeArm', 'RightHand', G(GRIP) - gx * .075 + gz * .012 - gy * .032, u @ V((.8, -.6, -.5))); hand('Right', None, gx * .82 - gz * .45, gy, 48, 25)
     ik('LeftArm', 'LeftForeArm', 'LeftHand', G(GUARD) - gx * .075 - gz * .055 + gy * .045, u @ V((-.8, -.3, -.7))); hand('Left', None, gx * .8 - gy * .38 + gz * .28, gz * .9 - gy * .5, 42, 30)
@@ -99,6 +101,18 @@ FR += [('side', i, lambda t: run(t, -90, None), i / 12) for i in range(12)] + [(
 # head and rifle just over the cover: the hard target of the later waves
 PEEK = lerp(LOW, AIM, .5); PEEK.update(hz=.66, lean=17, hpitch=6, nod=0, head=1, gpitch=-1.5, gyaw=0, bz=-.02, by=.0, hyaw=-34)
 FR += [('peek', i, lambda t: pose(lerp(PEEK, {**PEEK, 'hz': .652, 'gpitch': -1.0, 'hx': .008}, .5 - .5 * math.cos(2 * math.pi * t))), i / 5) for i in range(5)] + [('peekfire', i, lambda t: pose(lerp(PEEK, {**PEEK, 'by': -.045, 'gpitch': 1.4, 'lean': 14, 'nod': -2}, t)), [1, .6, .25][i]) for i in range(3)]
+# ---- civilians: kneeling with the hands on the head, getting up, running for it
+def civ(p, up, t):
+    pose(p); k = 1 - up
+    for s, d in (('Left', -1), ('Right', 1)):
+        hd = P('Head'); sh = P(s + 'Arm'); on = hd + V((d * .095, -.055, .135 + .004 * math.sin(t * 6.28 + d))); off = sh + V((d * .13, .10, -.46)); ik(s + 'Arm', s + 'ForeArm', s + 'Hand', on * k + off * up, V((d * 1, .15 - .9 * up, .1))); f = V((-d * .75, -.45, .35)) * k + V((0, .2, -1)) * up; hand(s, None, f, V((0, .35, -1)) * k + V((-d, 0, 0)) * up, 16 + 12 * up, 8)
+KNEEL = mk(hold=0, hyaw=-14, hz=.47, hy=.02, hpitch=-3, lean=13, tyaw=0, lx=-.13, rx=.13, ly=-.30, ry=-.33, lz=.07, rz=.07, lp=-62, rp=-62, lyaw=6, ryaw=-22, head=.55, nod=-16)
+STAND = mk(hold=0, hyaw=-14, hz=1.0, hy=0, hpitch=2, lean=6, tyaw=0, lx=-.12, rx=.12, ly=.08, ry=-.10, lyaw=4, ryaw=-24, head=.9)
+if CIV:
+    FR = [('fear', i, lambda t: civ(lerp(KNEEL, {**KNEEL, 'lean': 18, 'nod': -22, 'hx': .012, 'sroll': 3}, .5 - .5 * math.cos(2 * math.pi * t)), 0, t), i / 8) for i in range(8)]
+    HALF = {**lerp(KNEEL, STAND, .45), 'ly': .20, 'lp': 0, 'ry': -.42, 'rp': -46, 'lean': 24, 'hz': .70}
+    FR += [('up', i, lambda t: civ(lerp(KNEEL, HALF, t * 2) if t < .5 else lerp(HALF, STAND, t * 2 - 1), ease(t), 0), (i + 1) / 6) for i in range(6)]
+    FR += [('side', i, lambda t: run(t, -90, None), i / 12) for i in range(12)] + [('front', i, lambda t: run(t, -20, None), i / 12) for i in range(12)]
 # ---- look
 w = bpy.data.worlds.new('w'); w.use_nodes = True; sc.world = w; nt = w.node_tree; bg = nt.nodes['Background']; tc = nt.nodes.new('ShaderNodeTexCoord'); sp = nt.nodes.new('ShaderNodeSeparateXYZ'); rp = nt.nodes.new('ShaderNodeValToRGB'); mr = nt.nodes.new('ShaderNodeMapRange'); mr.inputs[1].default_value = -1
 nt.links.new(tc.outputs['Generated'], sp.inputs[0]); nt.links.new(sp.outputs['Z'], mr.inputs[0]); nt.links.new(mr.outputs[0], rp.inputs[0]); e = rp.color_ramp.elements; e[0].color = (.12, .11, .10, 1); e[1].color = (1.1, 1.15, 1.25, 1); e.new(.52).color = (.40, .42, .45, 1); nt.links.new(rp.outputs[0], bg.inputs['Color']); bg.inputs['Strength'].default_value = .8
@@ -113,5 +127,6 @@ from bpy_extras.object_utils import world_to_camera_view as wc
 os.makedirs(OUT, exist_ok=True); info = []
 for i, (clip, k, fn, t) in enumerate(FR):
     if ONLY is not None and i not in ONLY: continue
-    GUN.hide_render = False; fn(t); m = wc(sc, cam, G(MUZ)); hd = wc(sc, cam, P('Head') + Z * .1); ch = wc(sc, cam, P('Spine2')); info.append((i, clip, k, [round(v, 4) for v in (m.x, 1 - m.y, hd.x, 1 - hd.y, ch.x, 1 - ch.y)])); sc.render.filepath = f'{OUT}/f_{i:02d}.png'; bpy.ops.render.render(write_still=True)
+    for o in [GUN, *GUN.children_recursive]: o.hide_render = CIV
+    fn(t); m = wc(sc, cam, G(MUZ)); hd = wc(sc, cam, P('Head') + Z * .1); ch = wc(sc, cam, P('Spine2')); info.append((i, clip, k, [round(v, 4) for v in (m.x, 1 - m.y, hd.x, 1 - hd.y, ch.x, 1 - ch.y)])); sc.render.filepath = f'{OUT}/f_{i:02d}.png'; bpy.ops.render.render(write_still=True)
 fl = wc(sc, cam, V((0, 0, 0))); json.dump({'frames': info, 'floor': 1 - fl.y, 'tall': TALL}, open(f'{OUT}/info_{info[0][0]:02d}.json', 'w')); print('SOLDIER DONE', len(FR), 'floor', round(1 - fl.y, 4), [(c, sum(1 for f in FR if f[0] == c)) for c in dict.fromkeys(f[0] for f in FR)])

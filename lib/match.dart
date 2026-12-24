@@ -504,9 +504,24 @@ class Standings {
     } catch (_) {}
   }
 
-  static Future<List<Map<String, dynamic>>> top() async {
+  /// A personal best in endless survival, for the table everyone sees.
+  static Future<bool> survived({required String name, required int wave, required bool soldiers}) async {
+    try {
+      await Net.init();
+      final me = Net.db.ref('leaderboard/${Net.myId}'), key = soldiers ? 'waveS' : 'waveD';
+      final old = (await me.child(key).get()).value;
+      if (old is num && old >= wave) return true;
+      await me.update({'name': name, key: wave, 'waveTs': ServerValue.timestamp});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The best fifty by [by]: kills, or the best wave (waveS, waveD).
+  static Future<List<Map<String, dynamic>>> top([String by = 'kills']) async {
     await Net.init();
-    final snap = await Net.db.ref('leaderboard').orderByChild('kills').limitToLast(50).get();
+    final snap = await Net.db.ref('leaderboard').orderByChild(by).limitToLast(50).get();
     final out = <Map<String, dynamic>>[];
     final v = snap.value;
     if (v is Map) {
@@ -519,11 +534,13 @@ class Standings {
             'wins': ((p['wins'] ?? 0) as num).toInt(),
             'hits': ((p['hits'] ?? 0) as num).toInt(),
             'matches': ((p['matches'] ?? 0) as num).toInt(),
+            if (by != 'kills') by: ((p[by] ?? 0) as num).toInt(),
           });
         }
       });
     }
-    out.sort((a, b) => (b['kills'] as int).compareTo(a['kills'] as int));
+    if (by != 'kills') out.removeWhere((r) => r[by] == 0);
+    out.sort((a, b) => (b[by] as int).compareTo(a[by] as int));
     return out;
   }
 }

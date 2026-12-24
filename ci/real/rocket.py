@@ -2,9 +2,9 @@
 import bpy, os, glob, math
 from mathutils import Matrix as M
 R = os.environ.get('REAL', os.path.dirname(os.path.abspath(__file__))); WHO = ('01', '03', '04')
-def load(who, height=1.04, shade=(.62, .70), mul=(.86, .83, .70)):
-    d = f'{R}/rb/Military_Male_{who}'; old = set(bpy.data.objects); mats = set(bpy.data.materials)
-    bpy.ops.import_scene.fbx(filepath=f'{d}/Export/Military_Male_{who}.fbx'); new = [o for o in bpy.data.objects if o not in old]
+def load(who, height=1.04, shade=(.62, .70), mul=(.86, .83, .70), mask=0):
+    name = who if '_' in who else f'Military_Male_{who}'; d = f'{R}/rb/{name}'; old = set(bpy.data.objects); mats = set(bpy.data.materials)
+    bpy.ops.import_scene.fbx(filepath=f'{d}/Export/{name}.fbx'); new = [o for o in bpy.data.objects if o not in old]
     arm = next(o for o in new if o.type == 'ARMATURE'); skin = [o for o in new if o.type == 'MESH']
     arm.animation_data_clear(); arm.matrix_world = M.Scale(height, 4) @ M.Rotation(math.pi, 4, 'Z') @ arm.matrix_world
     bpy.context.view_layer.update(); bpy.ops.object.select_all(action='DESELECT')
@@ -25,7 +25,9 @@ def load(who, height=1.04, shade=(.62, .70), mul=(.86, .83, .70)):
         def tex(k, cs): n = nt.nodes.new('ShaderNodeTexImage'); n.image = bpy.data.images.load(f(k), check_existing=True); n.image.colorspace_settings.name = cs; n.image.alpha_mode = 'CHANNEL_PACKED'; return n
         if not f('color'): b.inputs['Base Color'].default_value = (.02, .02, .02, 1); b.inputs['Roughness'].default_value = .5; print('ROCKET plain', part); continue
         c = tex('color', 'sRGB')
-        if part.endswith('head'): nt.links.new(c.outputs[0], b.inputs['Base Color']); b.inputs['Subsurface Weight'].default_value = .12; b.inputs['Subsurface Radius'].default_value = (.01, .004, .002)
+        if part.endswith('opacity'): nt.links.new(c.outputs[0], b.inputs['Base Color']); nt.links.new(c.outputs[1], b.inputs['Alpha']); b.inputs['Roughness'].default_value = .5; continue
+        if part.endswith('head') and mask: h = nt.nodes.new('ShaderNodeHueSaturation'); h.inputs['Saturation'].default_value, h.inputs['Value'].default_value = .2, mask; nt.links.new(c.outputs[0], h.inputs['Color']); nt.links.new(h.outputs[0], b.inputs['Base Color'])  # a dark balaclava
+        elif part.endswith('head'): nt.links.new(c.outputs[0], b.inputs['Base Color']); b.inputs['Subsurface Weight'].default_value = .12; b.inputs['Subsurface Radius'].default_value = (.01, .004, .002)
         else:  # muted, dusty field cloth without bright badges
             h = nt.nodes.new('ShaderNodeHueSaturation'); h.inputs['Saturation'].default_value, h.inputs['Value'].default_value = shade; x = nt.nodes.new('ShaderNodeMix'); x.data_type = 'RGBA'; x.blend_type = 'MULTIPLY'; x.inputs['Factor'].default_value = 1; x.inputs[7].default_value = (*mul, 1)
             nt.links.new(c.outputs[0], h.inputs['Color']); nt.links.new(h.outputs[0], x.inputs[6]); nt.links.new(x.outputs[2], b.inputs['Base Color'])

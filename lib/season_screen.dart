@@ -30,7 +30,8 @@ class SeasonLine extends StatelessWidget {
         const Icon(Icons.bolt, color: _acid, size: 18),
         const SizedBox(width: 4),
         Expanded(child: Text('${t('season_n', [Season.id])}  ·  ${t('level_n', [Season.levelAt(x)])}', maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(12, color: _acid))),
-        Text('+$won XP', style: teko(18, color: _acid).copyWith(height: 1.1)),
+        const SizedBox(width: 8),
+        Text('+$won XP', textDirection: TextDirection.ltr, style: teko(18, color: _acid).copyWith(height: 1.1)),
       ]),
       const SizedBox(height: 3),
       ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(value: Season.progressAt(x), minHeight: 5, color: _acid, backgroundColor: const Color(0x33FFFFFF))),
@@ -439,6 +440,12 @@ class _SeasonScreenState extends State<SeasonScreen> {
         Expanded(child: Text(m.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: rubik(12, color: done ? Colors.white54 : Colors.white, w: FontWeight.w400))),
         const SizedBox(width: 8),
         done ? const Icon(Icons.check_circle, size: 20, color: _acid) : Text('+${m.xp} XP', textDirection: TextDirection.ltr, style: teko(18, color: _acid).copyWith(height: 1.1)),
+        if (!done && m.coins > 0) ...[
+          const SizedBox(width: 7),
+          Text('+${m.coins}', textDirection: TextDirection.ltr, style: teko(18, color: _gold).copyWith(height: 1.1)),
+          const SizedBox(width: 2),
+          const CoinIcon(size: 13),
+        ],
       ]),
       const SizedBox(height: 4),
       Row(children: [

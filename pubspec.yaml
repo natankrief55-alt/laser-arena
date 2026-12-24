@@ -52,6 +52,7 @@ flutter:
     - assets/gear/
     - assets/soldier/
     - assets/menu/
+    - assets/ops/
   fonts:
     - family: Rubik
       fonts:

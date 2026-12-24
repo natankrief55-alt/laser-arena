@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import 'drone_data.dart';
 import 'light.dart';
+import 'orders.dart';
+import 'props.dart';
 import 'world.dart';
 
 enum DroneKind { quad, heavy, boss }
@@ -69,7 +71,20 @@ class DroneDrill {
   static const maxHp = 444.0;
 
   final math.Random _rng;
-  DroneDrill([int? seed, this.small = false]) : _rng = math.Random(seed);
+  DroneDrill([int? seed, this.small = false, this.orders, this.mercy = 1]) : _rng = math.Random(seed);
+
+  /// A mission of the campaign; null: endless waves.
+  final Orders? orders;
+  final double mercy;
+  int get level => orders == null ? wave : orders!.level + (wave - 1) ~/ 2;
+  bool get over => orders != null && wave >= orders!.waves.length && _toSpawn == 0 && !_bossDue && !drones.any((d) => d.alive);
+  int get toGo {
+    final o = orders;
+    if (o == null) return 0;
+    final later = [for (var i = wave; i < o.waves.length; i++) o.waves[i]].fold(0, (a, n) => a + n);
+    return later + _toSpawn + drones.where((d) => d.alive).length + (_bossDue || (o.boss && wave < o.waves.length) ? 1 : 0);
+  }
+  Drone? get boss => drones.where((d) => d.kind == DroneKind.boss && d.alive).firstOrNull;
 
   /// Small room: they appear and stay closer, in front of the real walls.
   final bool small;
@@ -79,17 +94,18 @@ class DroneDrill {
   static const reach = 34.0;
   final _middle = Front();
   double? get _front => _middle.yaw;
+  double? get front => _front;
 
   final List<Drone> drones = [];
   int wave = 0, killed = 0;
   double hp = maxHp;
   double waveBanner = 0;
   int _toSpawn = 0;
-  bool _bossDue = false;
+  bool _bossDue = false, _called = false;
   double _spawnIn = 0, _nextWaveIn = 1.5, _t = 0;
   int _ids = 0;
 
-  bool get bossWave => wave > 0 && wave % 5 == 0;
+  bool get bossWave => orders == null ? wave > 0 && wave % 5 == 0 : orders!.boss && wave == orders!.waves.length;
   static int countFor(int w) => math.min(12, 2 + (w * .8).floor());
   static int togetherFor(int w) => math.min(4, 1 + w ~/ 3);
   static double damageFor(int w) => math.min(25.0, 6 + (w - 1) * .95);
@@ -102,21 +118,21 @@ class DroneDrill {
     final alive = drones.where((d) => d.alive).length;
 
     if (_toSpawn == 0 && !_bossDue && alive == 0) {
-      _nextWaveIn -= dt;
+      if (!over) _nextWaveIn -= dt;
       if (_nextWaveIn <= 0) {
         if (wave > 0) hp = math.min(maxHp, hp + 45); // a breather between waves
         wave++;
         waveBanner = 2.6;
-        _toSpawn = countFor(wave);
+        _toSpawn = orders == null ? countFor(wave) : orders!.waves[wave - 1];
         _bossDue = bossWave;
         _spawnIn = 1.2;
         _nextWaveIn = 2.2;
       }
-    } else if ((_toSpawn > 0 || _bossDue) && alive < togetherFor(wave)) {
+    } else if ((_toSpawn > 0 || _bossDue) && alive < (orders?.together ?? togetherFor(wave))) {
       _spawnIn -= dt;
       if (_spawnIn <= 0) {
         _spawn(view);
-        _spawnIn = math.max(.7, 1.8 - wave * .06);
+        _spawnIn = math.max(.7, 1.8 - level * .06);
       }
     }
 
@@ -162,11 +178,11 @@ class DroneDrill {
     } else {
       _toSpawn--;
     }
-    final w = wave;
+    final w = level;
     final heavy = !boss && w >= 3 && _rng.nextDouble() < math.min(.6, .2 + w * .035);
     // the first one is in front of you; later ones a little to the side of
     // where you look, never past [reach]
-    var side = (_rng.nextDouble() * 2 - 1) * (w == 1 && _ids == 0 ? 8 : 28);
+    var side = (_rng.nextDouble() * 2 - 1) * (_ids == 0 && wave == 1 ? 8 : 28);
     if (boss) side = 0;
     final off = (angleDiff(view.yaw, _front!) + side).clamp(-reach, reach);
     final hpBase = 26 + w * 5.0;
@@ -174,7 +190,7 @@ class DroneDrill {
       id: _ids++,
       kind: boss ? DroneKind.boss : (heavy ? DroneKind.heavy : DroneKind.quad),
       hp: (hpBase * (boss ? 9 : (heavy ? 2.1 : 1))).round(),
-      damage: damageFor(w) * (heavy ? 1.25 : 1),
+      damage: damageFor(w) * (heavy ? 1.25 : 1) * (orders?.hurt ?? 1) * mercy,
       fireEvery: math.max(1.5, 4.2 - w * .14) * (heavy ? 1.2 : 1),
       chargeTime: math.max(.55, 1.25 - w * .03) * (boss ? 1.2 : 1),
       agility: math.min(2.4, .8 + w * .09) * (boss ? .5 : (heavy ? .75 : 1)),
@@ -279,6 +295,10 @@ class DroneDrill {
     d.hp -= damage;
     d.hitFlash = 1;
     d.stagger = 1;
+    if (d.kind == DroneKind.boss && orders != null && !_called && d.hp < d.maxHp / 2) {
+      _called = true; // half beaten, it calls for help
+      _toSpawn += 2;
+    }
     d.vYaw += (_rng.nextDouble() * 2 - 1) * 18 / d.dist * 3;
     d.vElev += _rng.nextDouble() * 10 / d.dist * 3;
     // a good hit can knock a small drone out of its shot
@@ -351,7 +371,7 @@ LookHint lookHint(WorldView view, double yaw, double elev) {
 }
 
 /// The red triangle over an enemy.
-void drawMarker(Canvas canvas, Offset c, double a, [double alpha = 1]) {
+void drawMarker(Canvas canvas, Offset c, double a, [double alpha = 1, Color color = const Color(0xFFF02D2D)]) {
   canvas.save();
   canvas.translate(c.dx, c.dy);
   canvas.rotate(a);
@@ -361,7 +381,7 @@ void drawMarker(Canvas canvas, Offset c, double a, [double alpha = 1]) {
     ..lineTo(0, 6)
     ..close();
   canvas.drawPath(tri.shift(const Offset(0, 1.5)), Paint()..color = Color.fromRGBO(0, 0, 0, .33 * alpha));
-  canvas.drawPath(tri, Paint()..color = Color.fromRGBO(240, 45, 45, alpha));
+  canvas.drawPath(tri, Paint()..color = color.withValues(alpha: alpha));
   canvas.restore();
 }
 
@@ -369,11 +389,11 @@ const markerRoom = EdgeInsets.fromLTRB(95, 40, 95, 40);
 
 /// The same triangle at the screen's edge, pointing at an enemy out of view.
 /// [keep] is the room the buttons take at the sides: the triangle stays out of it.
-void drawEdgeMarker(Canvas canvas, Size size, WorldView view, double yaw, double elev, [EdgeInsets keep = markerRoom]) {
+void drawEdgeMarker(Canvas canvas, Size size, WorldView view, double yaw, double elev, [EdgeInsets keep = markerRoom, Color color = const Color(0xFFF02D2D)]) {
   final o = view.toward(yaw, elev);
   final hw = size.width / 2 - (o.dx < 0 ? keep.left : keep.right), hh = size.height / 2 - (o.dy < 0 ? keep.top : keep.bottom);
   final k = math.min(hw / math.max(1e-6, o.dx.abs()), hh / math.max(1e-6, o.dy.abs()));
-  drawMarker(canvas, Offset(size.width / 2, size.height / 2) + o * k, math.atan2(o.dy, o.dx) - math.pi / 2);
+  drawMarker(canvas, Offset(size.width / 2, size.height / 2) + o * k, math.atan2(o.dy, o.dx) - math.pi / 2, 1, color);
 }
 
 class DronePlace {
@@ -403,10 +423,19 @@ class DronePainter extends CustomPainter {
   final Offset smear; // how fast the picture slides, px per frame of exposure
   final RoomLight? light;
   final EdgeInsets keep;
-  DronePainter(this.drill, this.view, this.atlas, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom});
+  final List<Prop> props;
+  final Map<String, ui.Image> pics;
+  DronePainter(this.drill, this.view, this.atlas, this.t, {this.smear = Offset.zero, this.light, this.keep = markerRoom, this.props = const [], this.pics = const {}});
 
   @override
   void paint(Canvas canvas, Size size) {
+    // ours stand on the floor, below the drones
+    for (final p in props) {
+      p.paint(canvas, pics, view, (a, least) => roomBrush(a, least, light, smear));
+    }
+    for (final p in props) {
+      p.mark(canvas, size, view, keep);
+    }
     final far = [...drill.drones]..sort((a, b) => b.dist.compareTo(a.dist));
     for (final d in far) {
       final p = drill.placeOf(d, view);

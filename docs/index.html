@@ -67,6 +67,7 @@ tr:hover td{background:#ffffff05}
     <div class="item" data-p="combat">🎯 קרב</div>
     <div class="item" data-p="gear">🎒 ציוד ונשקים</div>
     <div class="item" data-p="season">🏅 עונות</div>
+    <div class="item" data-p="ops">🗺️ מסע קרב</div>
     <div class="item" data-p="rewards">🎁 תגמולים</div>
     <div class="item" data-p="ads">📺 פרסומות</div>
     <div class="item" data-p="msg">📣 הודעות ואירועים</div>
@@ -180,10 +181,28 @@ tr:hover td{background:#ffffff05}
           <div><label>כניסה יומית</label><input type="number" id="z-loginXp"></div>
           <div><label>משימה יומית</label><input type="number" id="z-dailyXp"></div>
           <div><label>משימה שבועית</label><input type="number" id="z-weeklyXp"></div>
+          <div><label>מטבעות למשימה יומית</label><input type="number" id="z-dailyCoins"></div>
+          <div><label>מטבעות למשימה שבועית</label><input type="number" id="z-weeklyCoins"></div>
           <div><label>תקרת אימון ליום</label><input type="number" id="z-soloCap"></div>
           <div><label>תקרת משחק ליום</label><input type="number" id="z-dayCap"></div></div>
         <p class="note" id="z-note" style="margin-top:12px"></p></div>
       <div class="card" style="margin-top:14px"><h2>פרסים לכל רמה</h2><div style="overflow-x:auto"><table id="z-table"></table></div></div>
+    </section>
+
+    <!-- operations -->
+    <section id="p-ops" class="hide">
+      <div class="top"><h1>מסע קרב</h1><button id="save-ops" class="ok">שמירה ופרסום</button></div>
+      <div class="card">
+        <div class="switch"><input type="checkbox" id="o-on"><b>מסע הקרב פעיל</b><span class="muted">כבוי: הכפתור נעלם ממסך האימון, וההתקדמות של השחקנים נשמרת</span></div>
+        <div class="row">
+          <div><label>מטבעות לניצחון ראשון במשימה</label><input type="number" min="0" id="o-first"></div>
+          <div><label>לכל כוכב חדש</label><input type="number" min="0" id="o-star"></div>
+          <div><label>לניצחון ראשון על בוס</label><input type="number" min="0" id="o-boss"></div>
+          <div><label>למשחק חוזר</label><input type="number" min="0" id="o-again"></div></div>
+        <p class="note" id="o-note" style="margin-top:12px"></p></div>
+      <div class="card" style="margin-top:14px"><h2>פרקים נוספים</h2>
+        <p class="muted">10 הפרקים הראשונים כבר בתוך האפליקציה. כאן מוסיפים פרק חדש לכל עונה: שם ו-10 משימות. הפרק מופיע אצל כל השחקנים בלי עדכון גרסה. פרק ששחקנים כבר שיחקו בו לא כדאי למחוק, כי הבאים אחריו יזוזו.</p>
+        <div id="o-extra"></div><button class="ghost" id="o-add" style="margin-top:12px">הוספת פרק</button></div>
     </section>
 
     <!-- rewards -->
@@ -241,8 +260,8 @@ tr:hover td{background:#ffffff05}
 
     <!-- leaderboard -->
     <section id="p-lb" class="hide">
-      <div class="top"><h1>דירוג</h1><button class="ghost" id="lb-r">רענון</button></div>
-      <div class="card"><table><thead><tr><th>#</th><th>שם</th><th>חיסולים</th><th>ניצחונות</th><th>משחקים</th><th></th></tr></thead><tbody id="lbtab"></tbody></table></div>
+      <div class="top"><h1>דירוג</h1><div style="display:flex;gap:8px"><select id="lb-by"><option value="kills">לפי חיסולים</option><option value="waveS">לפי גלים: חיילים</option><option value="waveD">לפי גלים: רחפנים</option></select><button class="ghost" id="lb-r">רענון</button></div></div>
+      <div class="card"><table><thead><tr><th>#</th><th>שם</th><th>חיסולים</th><th>ניצחונות</th><th>משחקים</th><th>שיא גלים: חיילים</th><th>שיא גלים: רחפנים</th><th></th></tr></thead><tbody id="lbtab"></tbody></table></div>
     </section>
 
     <!-- rooms -->
@@ -325,7 +344,7 @@ const PRIZES = { '': 'ללא', coins: 'מטבעות', ...Object.fromEntries(Obje
   ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['gun:' + k, 'נשק ' + v])), ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['up:' + k, 'שדרוג ' + v])), 'frame:acid': 'מסגרת חומצה', 'frame:gold': 'מסגרת זהב', 'win:venom': 'ניצחון רעיל' };
 const rowOf = (s) => Object.fromEntries(s.split(';').map((e) => ['l' + e.split(' ')[0], e.split(' ')[1]]));
 const FREE = '1 gear:smoke:1;3 coins:10;5 gear:frag:1;8 coins:15;10 gear:medkit:1;13 coins:15;15 gear:flash:1;18 coins:15;20 gear:shield:1;23 coins:20;25 gear:radar:1;28 coins:20;30 gear:emp:1;33 coins:20;35 gear:smoke:2;38 coins:25;40 gear:drone:1;43 coins:25;45 gear:medkit:2;48 coins:35;50 laser:6', PREMIUM = '1 laser:5;2 gear:smoke:2;3 coins:20;4 gear:medkit:2;5 frame:acid;6 gear:frag:3;7 coins:20;8 gear:flash:2;9 gear:radar:2;10 gear:drone:1;11 coins:20;12 gear:shield:2;13 gear:emp:2;14 gear:smoke:3;15 gun:venom;16 coins:20;17 gear:frag:3;18 gear:medkit:2;19 gear:flash:2;20 up:venom;21 coins:20;22 gear:radar:2;23 gear:drone:1;24 gear:smoke:3;25 win:venom;26 coins:20;27 gear:shield:2;28 gear:emp:2;29 gear:frag:3;30 up:venom;31 coins:20;32 gear:medkit:3;33 gear:flash:3;34 gear:radar:3;35 gear:drone:2;36 coins:30;37 gear:smoke:3;38 gear:shield:2;39 gear:emp:2;40 up:venom;41 coins:30;42 gear:frag:5;43 gear:medkit:3;44 gear:drone:2;45 up:venom;46 coins:50;47 gear:shield:3;48 gear:emp:3;49 coins:100;50 frame:gold';
-const SEASON = { name: 'VENOM', price: 1200, base: 350, step: 14, loginXp: 100, dailyXp: 150, weeklyXp: 600, soloCap: 500, dayCap: 4000 };
+const SEASON = { name: 'VENOM', price: 1200, base: 350, step: 14, loginXp: 100, dailyXp: 150, weeklyXp: 600, dailyCoins: 4, weeklyCoins: 15, soloCap: 500, dayCap: 4000 };
 let config = {};
 const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
@@ -334,6 +353,7 @@ const DEF = {
   guns: { phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500 },
   economy: { weekly: 250, season: 1700, seasonId: 1, dealOff: .35, starterPrice: 90 },
   seasons: { active: 1, on: true },
+  operations: { on: true, first: 2, star: 1, boss: 12, again: 1 },
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
@@ -362,6 +382,7 @@ function fillForms() {
   for (const k in DEF.economy) $('e-' + k).value = k === 'dealOff' ? Math.round(config.economy[k] * 100) : config.economy[k];
   econNote();
   fillSeason();
+  fillOps();
   const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
@@ -390,6 +411,34 @@ function readGear() {
   for (const x in GEAR) { g[x] = {}; for (const k in DEF.gear[x]) g[x][k] = k === 'power' ? num('g-' + x + '-power') / 100 : num('g-' + x + '-' + k); }
   return g;
 }
+// campaign: config/operations = { on, first, star, boss, again, extra: [{ name, jobs: ten letters }] }; small letter = soldiers, capital = drones
+const JOBS = { c: 'ניקוי שטח: חיילים', C: 'ניקוי שטח: רחפנים', d: 'הגנה על עמדה: חיילים', D: 'הגנה על עמדה: רחפנים', r: 'חילוץ בני ערובה', s: 'צליפה', t: 'נגד השעון: חיילים', T: 'נגד השעון: רחפנים', p: 'התגנבות', e: 'ליווי חובשת: חיילים', E: 'ליווי חובשת: רחפנים', b: 'בוס: מפקד', B: 'בוס: רחפן' };
+let extra = [];
+function fillOps() {
+  const o = config.operations; $('o-on').checked = o.on !== false;
+  for (const k of ['first', 'star', 'boss', 'again']) $('o-' + k).value = o[k];
+  extra = Object.values(o.extra || {}).filter((c) => c && (c.jobs || '').length === 10).map((c) => ({ name: c.name || '', jobs: c.jobs }));
+  document.querySelectorAll('#p-ops input[type=number]').forEach((i) => i.oninput = opsNote);
+  drawExtra(); opsNote();
+}
+function drawExtra() {
+  $('o-extra').innerHTML = extra.map((c, i) => `<div style="margin-top:14px"><div class="row"><div><label>פרק ${11 + i}: שם (אנגלית, מוצג כך בכל השפות)</label><input maxlength="18" data-c="${i}" value="${esc(c.name)}"></div>${i === extra.length - 1 ? `<div style="flex:0"><button class="ghost" data-cut="${i}">מחיקה</button></div>` : ''}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px">${[...c.jobs].map((j, k) => `<select data-c="${i}" data-j="${k}">${Object.entries(JOBS).map(([v, t]) => `<option value="${v}"${v === j ? ' selected' : ''}>${k + 1}. ${t}</option>`).join('')}</select>`).join('')}</div></div>`).join('') || '<p class="muted">עדיין אין פרקים נוספים.</p>';
+  $('o-extra').querySelectorAll('input').forEach((x) => x.oninput = () => { extra[+x.dataset.c].name = x.value; });
+  $('o-extra').querySelectorAll('select').forEach((x) => x.onchange = () => { const c = extra[+x.dataset.c], a = [...c.jobs]; a[+x.dataset.j] = x.value; c.jobs = a.join(''); opsNote(); });
+  $('o-extra').querySelectorAll('[data-cut]').forEach((x) => x.onclick = () => { if (!confirm('למחוק את הפרק האחרון?')) return; extra.pop(); drawExtra(); opsNote(); });
+}
+function opsNote() {
+  const n = 10 + extra.length, all = n * 9 * (num('o-first') + 3 * num('o-star')) + n * (num('o-boss') + 3 * num('o-star'));
+  $('o-note').textContent = 'שחקן שמסיים את כל ' + n * 10 + ' המשימות עם 3 כוכבים מקבל בסך הכול ' + fmt(all) + ' מטבעות. הם נספרים בתקרה השבועית והעונתית (בעמוד הציוד והנשקים), אז אי אפשר לעבור אותה גם כאן.';
+}
+$('o-add').onclick = () => { extra.push({ name: 'CHAPTER ' + (11 + extra.length), jobs: 'cDrsTpeCdB' }); drawExtra(); opsNote(); };
+$('save-ops').onclick = async () => {
+  if (extra.some((c) => !c.name.trim())) return toast('לכל פרק צריך שם', true);
+  config.operations = { on: $('o-on').checked, extra: extra.map((c) => ({ name: c.name.trim(), jobs: c.jobs })) };
+  for (const k of ['first', 'star', 'boss', 'again']) config.operations[k] = Math.max(0, Math.round(num('o-' + k)));
+  await save('operations', config.operations);
+};
 // season: config/seasons = { active, on, s1: { name, price, ..., free: { l1: 'gear:smoke:1' }, premium: {...} } }
 const seasonNow = () => ({ ...SEASON, free: rowOf(FREE), premium: rowOf(PREMIUM), ...(config.seasons['s' + config.seasons.active] || {}) });
 const split = (p) => { const a = (p || '').split(':'); return a[0] === 'coins' ? ['coins', +a[1]] : a[0] === 'gear' ? ['gear:' + a[1], +(a[2] || 1)] : [a.slice(0, 2).join(':'), 1]; };
@@ -512,12 +561,12 @@ $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('search').c
 
 // leaderboard
 async function loadLb() {
-  const v = (await db.ref('leaderboard').orderByChild('kills').limitToLast(50).get()).val() || {};
-  const rows = Object.entries(v).sort((a, b) => (b[1].kills || 0) - (a[1].kills || 0));
-  $('lbtab').innerHTML = rows.map(([id, r], i) => `<tr><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td>${fmt(r.kills)}</td><td>${fmt(r.wins)}</td><td>${fmt(r.matches)}</td><td><button class="ghost" data-d="${id}">הסרה</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">ריק</td></tr>';
+  const by = $('lb-by').value, v = (await db.ref('leaderboard').orderByChild(by).limitToLast(50).get()).val() || {};
+  const rows = Object.entries(v).sort((a, b) => (b[1][by] || 0) - (a[1][by] || 0));
+  $('lbtab').innerHTML = rows.map(([id, r], i) => `<tr><td>${i + 1}</td><td><b>${esc(r.name)}</b></td><td>${fmt(r.kills)}</td><td>${fmt(r.wins)}</td><td>${fmt(r.matches)}</td><td>${fmt(r.waveS || 0)}</td><td>${fmt(r.waveD || 0)}</td><td><button class="ghost" data-d="${id}">הסרה</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">ריק</td></tr>';
   $('lbtab').querySelectorAll('[data-d]').forEach((b) => b.onclick = async () => { if (!confirm('להסיר מהדירוג?')) return; await db.ref('leaderboard/' + b.dataset.d).remove(); loadLb(); });
 }
-$('lb-r').onclick = loadLb;
+$('lb-r').onclick = loadLb; $('lb-by').onchange = loadLb;
 
 // rooms
 async function loadRooms() {

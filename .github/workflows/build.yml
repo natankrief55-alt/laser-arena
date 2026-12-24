@@ -81,7 +81,7 @@ jobs:
 
       - name: Build APK
         run: |
-          N=$(( ${{ github.run_number }} + 4 ))  # four ahead: versions 23, 26, 28 and 30 were only built locally
+          N=$(( ${{ github.run_number }} + 5 ))  # five ahead: versions 23, 26, 28, 30 and 32 were only built locally
           echo "N=$N" >> "$GITHUB_ENV"
           flutter build apk --release --target-platform android-arm,android-arm64 --build-number=$N
           cp build/app/outputs/flutter-apk/app-release.apk laser-arena.apk

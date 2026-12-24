@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'gear.dart';
 import 'i18n.dart';
 import 'match.dart';
+import 'operations.dart';
 import 'progress.dart';
 import 'settings.dart';
 import 'signature.dart';
@@ -91,8 +92,8 @@ class Prize {
 /// Something to do for season points. Progress is counted by [kind].
 class Mission {
   final String kind;
-  final int goal, xp;
-  const Mission(this.kind, this.goal, this.xp);
+  final int goal, xp, coins;
+  const Mission(this.kind, this.goal, this.xp, [this.coins = 0]);
   String get title => t(goal == 1 ? 'm_${kind}1' : 'm_$kind', [goal]);
 }
 
@@ -107,7 +108,7 @@ class Season {
   static String name = 'VENOM';
   static int price = 1200; // coins, once a season
   static int base = 350, step = 14; // points from level n to the next: base + step * n
-  static int loginXp = 100, dailyXp = 150, weeklyXp = 600, soloCap = 500, dayCap = 4000;
+  static int loginXp = 100, dailyXp = 150, weeklyXp = 600, dailyCoins = 4, weeklyCoins = 15, soloCap = 500, dayCap = 4000;
   static Map<int, Prize> free = _row(defaultFree), premium = _row(defaultPremium);
 
   static const defaultFree = '1 gear:smoke:1;3 coins:10;5 gear:frag:1;8 coins:15;10 gear:medkit:1;13 coins:15;15 gear:flash:1;18 coins:15;20 gear:shield:1;'
@@ -194,19 +195,21 @@ class Season {
 
   // ---- missions
 
-  static const _soloDaily = [Mission('solo', 20, 0), Mission('head', 8, 0), Mission('wave', 5, 0), Mission('gear', 2, 0)];
+  static const _soloDaily = [Mission('solo', 20, 0), Mission('head', 8, 0), Mission('ops', 3, 0), Mission('wave', 5, 0), Mission('gear', 2, 0)];
   static const _duelDaily = [Mission('match', 2, 0), Mission('hit', 30, 0), Mission('win', 1, 0)];
-  static const _soloWeekly = [Mission('solo', 150, 0), Mission('head', 60, 0), Mission('gear', 12, 0)];
+  static const _soloWeekly = [Mission('solo', 150, 0), Mission('head', 60, 0), Mission('ops', 12, 0), Mission('gear', 12, 0)];
   static const _duelWeekly = [Mission('match', 10, 0), Mission('hit', 200, 0), Mission('win', 4, 0)];
 
   /// Two that can be done alone and one against people, new every day.
-  static List<Mission> _pick(List<Mission> solo, List<Mission> duel, int k, int xp) {
+  static List<Mission> _pick(List<Mission> all, List<Mission> duel, int k, int xp, int coins) {
+    // the campaign can be switched off in the admin
+    final solo = [for (final m in all) if (m.kind != 'ops' || Ops.on) m];
     final a = k % solo.length, b = (a + 1 + (k ~/ solo.length) % (solo.length - 1)) % solo.length;
-    return [for (final m in [solo[a], solo[b], duel[k % duel.length]]) Mission(m.kind, m.goal, xp)];
+    return [for (final m in [solo[a], solo[b], duel[k % duel.length]]) Mission(m.kind, m.goal, xp, coins)];
   }
 
-  static List<Mission> get daily => _pick(_soloDaily, _duelDaily, math.max(0, _day), dailyXp);
-  static List<Mission> get weekly => _pick(_soloWeekly, _duelWeekly, math.max(0, _week), weeklyXp);
+  static List<Mission> get daily => _pick(_soloDaily, _duelDaily, math.max(0, _day), dailyXp, dailyCoins);
+  static List<Mission> get weekly => _pick(_soloWeekly, _duelWeekly, math.max(0, _week), weeklyXp, weeklyCoins);
   static int count(Mission m, {required bool weekly}) => math.min(m.goal, (weekly ? _weekly : _daily)[m.kind] ?? 0);
   static bool done(Mission m, {required bool weekly}) => (weekly ? _doneWeekly : _doneDaily).contains(m.kind);
 
@@ -236,18 +239,34 @@ class Season {
         m[k] = k == 'wave' ? math.max(m[k] ?? 0, n) : (m[k] ?? 0) + n;
       }
     });
-    var won = 0;
+    var won = 0, coins = 0;
     for (final (list, weekly) in [(daily, false), (Season.weekly, true)]) {
       for (final m in list) {
-        if (count(m, weekly: weekly) >= m.goal && (weekly ? _doneWeekly : _doneDaily).add(m.kind)) won += m.xp;
+        if (count(m, weekly: weekly) >= m.goal && (weekly ? _doneWeekly : _doneDaily).add(m.kind)) {
+          won += m.xp;
+          coins += m.coins;
+        }
       }
     }
+    missionCoins = Wallet.earn(coins);
     return won;
+  }
+
+  /// Coins that finished missions gave in the last [played].
+  static int missionCoins = 0;
+
+  /// Points outside the daily limits: achievements.
+  static void bonus(int n) {
+    if (!_loaded || !on || n <= 0) return;
+    xp += n;
+    _save();
   }
 
   /// Points for playing, under the day's limits, plus finished missions.
   /// Returns what was added.
   static int played(Map<String, int> did, int points, {bool solo = false, DateTime? now}) {
+    missionCoins = 0;
+    Ops.did({for (final e in did.entries) e.key: e.key == 'ops' ? 0 : e.value}, now: now);
     if (!_loaded || !on) return 0;
     _turnDay(now ?? DateTime.now());
     if (solo) {
@@ -258,6 +277,7 @@ class Season {
     _dayXp += points;
     final all = points + _report(did);
     xp += all;
+    Ops.did({'level': level}, now: now);
     _save();
     return all;
   }
@@ -346,6 +366,8 @@ class Season {
     loginXp = n('loginXp', loginXp, 0, 100000);
     dailyXp = n('dailyXp', dailyXp, 0, 100000);
     weeklyXp = n('weeklyXp', weeklyXp, 0, 100000);
+    dailyCoins = n('dailyCoins', dailyCoins, 0, 1000);
+    weeklyCoins = n('weeklyCoins', weeklyCoins, 0, 1000);
     soloCap = n('soloCap', soloCap, 0, 1000000);
     dayCap = n('dayCap', dayCap, 0, 1000000);
     Map<int, Prize>? row(Object? r) => r is! Map

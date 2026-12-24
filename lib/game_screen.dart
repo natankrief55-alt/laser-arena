@@ -38,6 +38,11 @@ import 'world.dart';
 import 'season.dart';
 import 'season_screen.dart' show SeasonLine;
 import 'soldiers.dart';
+import 'operations.dart';
+import 'op_run.dart';
+import 'op_view.dart';
+import 'props.dart';
+import 'reveal.dart';
 import 'token.dart';
 import 'turn.dart';
 import 'settings.dart';
@@ -53,7 +58,8 @@ class GameScreen extends StatefulWidget {
   final int startWeapon;
   final bool soldiers; // SOLO against soldiers instead of drones
   final Weapon? trial; // SOLO: a gun from the store, to feel it before buying
-  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0, this.soldiers = false, this.trial});
+  final Op? op; // SOLO: a mission of the campaign
+  const GameScreen({super.key, required this.playerName, required this.shirt, this.session, this.startWeapon = 0, this.soldiers = false, this.trial, this.op});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -81,7 +87,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _rng = math.Random();
 
   // weapon state
-  late final int _wep = (widget.session?.weaponIndex ?? widget.startWeapon).clamp(0, weapons.length - 1);
+  late final int _wep = (widget.session?.weaponIndex ?? widget.op?.weapon ?? widget.startWeapon).clamp(0, weapons.length - 1);
   late final Weapon weapon = widget.trial ?? Loadout.gun(_wep);
   late final Signature? _rare = Signature.byId(weapon.skin);
   BeamStyle get _style => _rare?.style ?? BeamStyle.laser;
@@ -139,7 +145,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   bool _recorded = false;
 
   // SOLO: waves of drones
-  final _drill = DroneDrill(null, Settings.smallRoom);
+  late final _drill = DroneDrill(null, Settings.smallRoom, widget.op?.orders, _mercy);
   final Map<String, ui.Image> _droneArt = {};
   WorldView? _view; // where the phone looks in the room this frame
   Offset _smear = Offset.zero;
@@ -149,10 +155,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   Offset? _bonusAt; // where the bonus coin was earned
   double _bonusT = 0;
   double _humIn = 0, _zoom = 1;
-  bool get _dronesMode => _s == null && !widget.soldiers;
-  final _troop = SoldierDrill(null, Settings.smallRoom);
+  bool get _dronesMode => _s == null && !_sol;
+  late final _troop = SoldierDrill(null, Settings.smallRoom, widget.op?.orders, _mercy);
+  double get _mercy => widget.op == null ? 1 : Ops.mercy(widget.op!);
+  late final OpRun? _run = widget.op == null ? null : OpRun(widget.op!, small: Settings.smallRoom, troop: _sol ? _troop : null, drill: _sol ? null : _drill);
+  final Map<String, ui.Image> _pics = {}; // hostages, medic, radio post, elite soldier
+  OpPay? _opPay;
+  OpResult? _opEnd;
+  bool get _covered => _run?.covered ?? false;
   ui.Image? _solArt, _coverArt;
-  bool get _sol => widget.soldiers && _s == null;
+  bool get _sol => (widget.op?.soldiers ?? widget.soldiers) && _s == null;
   bool get _solo => _s == null;
   String get _bestKey => _sol ? 'bestWaveSoldiers' : 'bestWave';
   double get _soloHp => _sol ? _troop.hp : _drill.hp;
@@ -295,6 +307,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       i.dispose();
     }
     _solArt?.dispose();
+    for (final i in _pics.values) {
+      i.dispose();
+    }
+    _pics.clear();
     _cloud?.dispose();
     _helper?.dispose();
     _coverArt?.dispose();
@@ -308,6 +324,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // the permission prompt makes the app "inactive" for a moment: ignore that,
     // only release the camera when the app really goes to the background
+    // SOLO waits while a call or the notification shade covers the game
+    if (state != AppLifecycleState.resumed && _s == null && _cam != null && !_starting && !_showResults && !_paused && _soloHp > 0) {
+      _stopFire();
+      setState(() => _paused = true);
+    }
     if (state == AppLifecycleState.paused) {
       if (!_starting) _stopCamera();
     } else if (state == AppLifecycleState.resumed && _cam == null && !_starting) {
@@ -345,6 +366,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _coverArt = b;
       } catch (_) {}
     }
+    final run = _run;
+    if (run == null) return;
+    for (final a in {for (final p in run.props) p.art, if (_sol && run.op.job == Job.boss) 'elite'}) {
+      try {
+        final img = await load('assets/ops/$a.webp');
+        if (!mounted) return img.dispose();
+        _pics[a] = img;
+      } catch (_) {}
+    }
   }
 
   Future<ui.Image> _image(String a) async {
@@ -376,6 +406,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     // an unseen drone fires from its side of the screen edge
     final o = view.toward(d.yaw, d.elev);
     final from = seen ?? Offset(view.size.width * (.5 + o.dx * .6), view.size.height * (.5 + o.dy * .6));
+    if (_atOurs(from, d.damage)) return;
     _enemyShot(from, d.damage, pan: math.sin(rel * math.pi / 180) * .8);
   }
 
@@ -385,10 +416,24 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final rel = angleDiff(sd.yaw, view.yaw), pan = math.sin(rel * math.pi / 180) * .8;
     final o = view.toward(sd.yaw, -4);
     final from = _troop.muzzleOf(sd, view) ?? Offset(view.size.width * (.5 + o.dx * .6), view.size.height * (.5 + o.dy * .6));
-    if (!hit || _tac.blind.on) return _wildShot(from);
+    if (!hit || _tac.blind.on || _covered) return _wildShot(from);
+    if (_atOurs(from, sd.damage * sd.burst / 1.15)) return;
     _hitDir = rel;
     _hitDirT = 0;
     _enemyShot(from, sd.damage, pan: pan);
+  }
+
+  /// Campaign: some of the fire goes to whom we guard. True when this did.
+  bool _atOurs(Offset from, double damage) {
+    final run = _run, view = _view, p = run?.pick();
+    if (run == null || view == null || p == null) return false;
+    final o = view.toward(p.yaw, -6);
+    final to = p.aimPoint(view) ?? Offset(view.size.width * (.5 + o.dx * .7), view.size.height * (.5 + o.dy * .7));
+    _beams.add(Beam(from, to, color: const Color(0xFFFF2E2E), width: 1.1));
+    _impacts.add(Impact(to, hit: true, ring: false, color: const Color(0xFFFF5A3C)));
+    Sfx.instance.play('enemy_laser', volume: .45, pan: math.sin(angleDiff(p.yaw, view.yaw) * math.pi / 180) * .7);
+    run.struck(p, damage);
+    return true;
   }
 
   /// Passes beside you.
@@ -418,10 +463,35 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     Buzz.hurt();
     Sfx.instance.play('hurt');
     if (_soloHp <= 0) {
+      if (_run != null) {
+        _run.lost = Loss.down;
+        return _endOp();
+      }
       _stopFire();
       _showResults = true;
       _coinsWon = _paySolo();
       _saveBest();
+    }
+  }
+
+  /// Campaign: the mission is over, one way or the other.
+  void _endOp() {
+    final run = _run!, op = run.op;
+    if (_showResults) return;
+    _stopFire();
+    _aiming = false;
+    final r = _opEnd = OpResult(
+      hp: _soloHp / DroneDrill.maxHp, guarded: run.guarded?.hp ?? 1, secs: run.time, heads: _heads, hits: _hits, shots: _shots, hostagesHit: run.hostagesHit, killed: _soloKilled);
+    final pay = run.lost == null ? Ops.won(op, r) : null;
+    if (pay == null) Ops.lost(op);
+    _seasonWon = Season.played({'solo': _soloKilled, 'head': _heads, if (pay != null) 'ops': 1}, _soloKilled * 4 + (pay == null ? 0 : 30), solo: true) + (Season.on ? pay?.xp ?? 0 : 0);
+    Season.bonus(pay?.xp ?? 0);
+    _coinsWon = _bonusPaid + (pay?.coins ?? 0) + Season.missionCoins;
+    _opPay = pay;
+    Sfx.instance.play(pay != null ? 'reveal' : 'hurt', volume: .8);
+    setState(() => _showResults = true);
+    if (pay != null && pay.prizes.isNotEmpty) {
+      Future.delayed(const Duration(milliseconds: 1700), () => mounted ? showReveal(context, Reward.all(pay.prizes)) : null);
     }
   }
 
@@ -433,10 +503,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   /// What the run paid in the end, with the bonuses already given on the way.
   int _paySolo() {
     if (widget.trial == null) _seasonWon = Season.played({'solo': _soloKilled, 'wave': _soloWave, 'head': _heads}, Season.forSolo(_soloKilled, _soloWave), solo: true);
-    return widget.trial == null ? _bonusPaid + Wallet.earn(_soloCoins) : 0;
+    return widget.trial == null ? _bonusPaid + Season.missionCoins + Wallet.earn(_soloCoins) : 0;
   }
 
   void _saveBest() {
+    if (widget.trial != null || widget.op != null) return;
+    // also sent when it is only as good: the last time there may have been no network
+    if (_soloWave > 0 && _soloWave >= _bestWave) Standings.survived(name: widget.playerName, wave: _soloWave, soldiers: _sol);
     if (_soloWave <= _bestWave) return;
     _bestWave = _soloWave;
     SharedPreferences.getInstance().then((p) => p.setInt(_bestKey, _bestWave));
@@ -514,6 +587,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _drill.tick(dt, _view!, _droneShot);
       }
     }
+    if (playing && _run != null) {
+      _run.tick(dt, _view!);
+      if (_run.over) _endOp();
+      if (_covered) _stopFire();
+    }
     _spread = math.max(0, _spread - dt * 60);
     _shakeAmt = math.max(0, _shakeAmt - dt * 40);
     _shake = _shakeAmt > 0.1
@@ -556,9 +634,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _stopFire();
         _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won);
         Progress.add(_xpWon);
-        _seasonWon = Season.played({'match': 1, 'win': won ? 1 : 0, 'hit': _hits, 'head': _heads}, _xpWon);
+        _seasonWon = Season.played({'match': 1, 'kill': me.kills, 'win': won ? 1 : 0, 'hit': _hits, 'head': _heads}, _xpWon);
         _s!.finish(shots: _shots, landed: _hits, heads: _heads).catchError((_) {});
-        _coinsWon = Wallet.earn(_paid(me, won));
+        _coinsWon = Season.missionCoins + Wallet.earn(_paid(me, won));
       }
     }
     if (_s != null && _s!.state == 'playing' && _recorded) {
@@ -881,7 +959,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _shoot() {
     final w = weapon;
     final now = DateTime.now();
-    if (_reloading || now.difference(_lastShot).inMilliseconds < w.fireMs) return;
+    if (_covered || _reloading || now.difference(_lastShot).inMilliseconds < w.fireMs) return;
     if (_s != null && (_s!.state != 'playing' || _s!.me?.alive == false || _countingDown)) return;
     if ((_ammo[w.id] ?? 0) <= 0) {
       Sfx.instance.play('empty', volume: .7);
@@ -921,10 +999,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final Map<Soldier, int> solDmg = {};
     final Set<Soldier> solHead = {};
     var coverHit = false, precise = false;
+    Prop? ours; // one of our people in the way of the shot
     for (var i = 0; i < w.pellets; i++) {
       final off = rnd(w.pellets > 1 ? (_ads ? w.adsSpread : w.hipSpread) : radius);
-      final dr = _s == null && !_sol ? _drill.at(center + off, _view!) : null;
-      final met = _sol ? _troop.at(center + off, _view!) : null, so = met?.s;
+      final own = _run?.props.where((p) => p.at(center + off, _view!)).firstOrNull;
+      var dr = _s == null && !_sol ? _drill.at(center + off, _view!) : null;
+      var met = _sol ? _troop.at(center + off, _view!) : null;
+      if (own != null && own.dist < (dr?.dist ?? met?.s?.dist ?? met?.cover?.dist ?? 99)) {
+        ours = own;
+        dr = null;
+        met = null;
+      }
+      final so = met?.s;
       if (so != null) {
         final dmgS = (w.damage * (met!.head ? w.headMult : 1.0) * (w.pellets > 1 ? 1 : 2)).round();
         solDmg[so] = (solDmg[so] ?? 0) + dmgS;
@@ -939,6 +1025,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _beams.add(Beam(_wc.muzzle, center + off, color: _beamColor, style: _style, width: w.pellets > 1 ? 0.6 : (w.damage >= 50 ? 1.6 : 1.0)));
         _impacts.add(Impact(center + off, hit: a != null || dr != null || so != null || met?.cover != null, ring: dr != null || so != null, color: _beamColor, style: _style));
       }
+    }
+    if (ours != null && _run!.friendly(ours)) {
+      _say(t('friendly'), kHudRed);
+      Buzz.hurt();
+      Sfx.instance.play('hurt', volume: .7);
     }
     if (_solo && _streak.shot(precise: precise || solHead.isNotEmpty)) {
       // paid on the spot, and only what the free coin limit still allows is shown
@@ -1442,6 +1533,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       }
     }
     if (any) _hitMarker(down);
+    // our people near it are hurt as well
+    final a = g.bearing * math.pi / 180;
+    for (final p in _run?.props ?? const <Prop>[]) {
+      final b = p.yaw * math.pi / 180, dx = math.sin(a) * g.dist - math.sin(b) * p.dist, dz = math.cos(a) * g.dist - math.cos(b) * p.dist;
+      if (p.person && dx * dx + dz * dz < 2.6 && _run!.friendly(p)) _say(t('friendly'), kHudRed);
+    }
   }
 
   void _explode(Grenade g) {
@@ -1549,7 +1646,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   // ---------------- UI ----------------
 
   void _exitGame() {
-    if (_s == null && _shots > 0 && !_showResults) {
+    if (_s == null && widget.op == null && _shots > 0 && !_showResults) {
       setState(() => _showResults = true);
       _coinsWon = _paySolo();
       _saveBest();
@@ -1621,7 +1718,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(_s == null ? t('end_drill') : t('leave_match'), textAlign: TextAlign.center, style: teko(34 * Lang.k).copyWith(fontStyle: FontStyle.italic)),
           const SizedBox(height: 4),
-          Text(_s == null ? t('see_results') : t('can_return'), style: rubik(13, color: kHudDim, w: FontWeight.w400)),
+          Text(widget.op != null ? t('op_leave') : _s == null ? t('see_results') : t('can_return'), style: rubik(13, color: kHudDim, w: FontWeight.w400)),
           const SizedBox(height: 12),
           SoundRow(
             label: t('ambience'),
@@ -1695,7 +1792,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 _stat(Icons.whatshot, '$_heads', t('headshots')),
                 _stat(Icons.timer_outlined, '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', t('time')),
                 _stat(_sol ? Icons.person : Icons.flight, '$_soloKilled', t(_sol ? 'soldiers_down' : 'waves_down', [_soloWave, _bestWave])),
-                _stat(Icons.toll, '+$_coinsWon', t('coins')),
+                _stat(Icons.toll, '\u200E+$_coinsWon', t('coins')),
                 if (Season.on && widget.trial == null) SizedBox(width: 260, child: SeasonLine(won: _seasonWon)),
               ])),
             ),
@@ -1766,9 +1863,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           ),
 
           if (_sol && _view != null)
-            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: SoldierPainter(_troop, _view!, _solArt, _coverArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context))))),
+            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: SoldierPainter(_troop, _view!, _solArt, _coverArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context), props: _run?.props ?? const [], pics: _pics)))),
           if (_dronesMode && _view != null)
-            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: DronePainter(_drill, _view!, _droneArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context))))),
+            IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: DronePainter(_drill, _view!, _droneArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context), props: _run?.props ?? const [], pics: _pics)))),
+          if (_covered) const IgnorePointer(child: CoverShade()),
           if (!sniperScope) IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
           if (sniperScope) IgnorePointer(child: CustomPaint(size: size, painter: _ScopePainter(sway, _zoomTo))),
           IgnorePointer(child: CustomPaint(size: size, painter: ShotPainter(_beams, _impacts))),
@@ -1846,7 +1944,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             right: 0,
             child: IgnorePointer(
               child: Column(children: [
-                if (_solo) _wavePill() else Container(
+                if (_run != null) OpHud(run: _run, view: _view, hp: _soloHp / DroneDrill.maxHp) else if (_solo) _wavePill() else Container(
                   padding: const EdgeInsets.fromLTRB(10, 2, 12, 2),
                   decoration: BoxDecoration(
                     color: const Color(0xCC1C2733),
@@ -2027,7 +2125,22 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             ),
           if (_s != null && _s!.state == 'ended') _victory(_s!),
           if (_paused && !_showResults) _pauseMenu(),
-          if (_showResults) _resultsScreen(),
+          if (_showResults)
+            if (_opEnd != null)
+              OpResults(
+                op: _run!.op,
+                loss: _run.lost,
+                result: _opEnd!,
+                pay: _opPay,
+                coins: _coinsWon,
+                seasonWon: _seasonWon,
+                // the map opens the next one, once this camera is closed
+                onNext: () => Navigator.of(context).pop(Ops.after(_run.op)),
+                onAgain: () => Navigator.of(context).pop(_run.op),
+                onMap: () => Navigator.of(context).pop(),
+              )
+            else
+              _resultsScreen(),
           if (_error != null || cam == null)
             Container(
               color: Colors.black87,
