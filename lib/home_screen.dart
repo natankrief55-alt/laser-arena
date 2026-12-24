@@ -11,6 +11,7 @@ import 'i18n.dart';
 import 'language_screen.dart';
 import 'loadout_screen.dart';
 import 'match.dart';
+import 'progress.dart';
 import 'remote_config.dart';
 import 'room_screen.dart';
 import 'settings.dart';
@@ -48,7 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     Bgm.instance.enter(this, Scene.menu);
-    Future.wait([Loadout.load(), Wallet.load(), Settings.load()]).then((_) async {
+    Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load()]).then((_) async {
       if (mounted) setState(() {});
       final p = await SharedPreferences.getInstance();
       await RC.start(name: p.getString('name') ?? '', coins: Wallet.coins.value);

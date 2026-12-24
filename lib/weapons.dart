@@ -32,6 +32,7 @@ class Weapon {
   final bool closeRange;
   final bool boltAction;
   final double adsZoom;
+  final double scopeZoom; // the big scope; 0: this gun has none
 
   // sprite layout inside a 16:9 frame (from the Blender render)
   final double left, top, width, height;
@@ -71,6 +72,7 @@ class Weapon {
     this.closeRange = false,
     this.boltAction = false,
     this.adsZoom = 1.6,
+    this.scopeZoom = 0,
     this.shotgunShell = false,
     this.headMult = 2.0,
     this.range = 0.6,
@@ -95,7 +97,7 @@ const weapons = <Weapon>[
     id: 'rifle', code: 'M4', damage: 9, fireMs: 115, mag: 30, reserve: 150, reloadMs: 2600,
     left: 0.5422, top: 0.5014, width: 0.1734, height: 0.4986, muzzleX: 0.0531, muzzleY: 0.1482,
     ejectPort: Offset(0.75, 0.35), flashSize: 0.03,
-    recoilKick: 0.02, recoilRot: 0.03, recoilMs: 90, auto: true, adsZoom: 1.8,
+    recoilKick: 0.02, recoilRot: 0.03, recoilMs: 90, auto: true, adsZoom: 1.6, scopeZoom: 4,
     headMult: 1.8, range: 0.7, hipSpread: 14, adsSpread: 3,
   ),
   Weapon(
@@ -116,7 +118,7 @@ const weapons = <Weapon>[
     id: 'sniper', code: 'AWR', damage: 75, fireMs: 1500, mag: 5, reserve: 20, reloadMs: 3200,
     left: 0.5297, top: 0.5569, width: 0.1523, height: 0.4431, muzzleX: 0.0519, muzzleY: 0.0310,
     ejectPort: Offset(0.75, 0.3), flashSize: 0.04,
-    recoilKick: 0.05, recoilRot: 0.12, recoilMs: 480, adsZoom: 4.0, boltAction: true,
+    recoilKick: 0.05, recoilRot: 0.12, recoilMs: 480, adsZoom: 1.8, scopeZoom: 7, boltAction: true,
     headMult: 2.0, range: 1.0, hipSpread: 40, adsSpread: 0.5,
   ),
 ];

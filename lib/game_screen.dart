@@ -13,7 +13,11 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'hud.dart';
 import 'i18n.dart';
+import 'combat.dart';
 import 'geo.dart';
+import 'progress.dart';
+import 'target.dart';
+import 'victory.dart';
 import 'match.dart';
 import 'light.dart';
 import 'motion.dart';
@@ -36,58 +40,6 @@ import 'remote_config.dart';
 import 'ui.dart';
 import 'weapons.dart';
 
-/// One detected person in camera-image coordinates, built from the pose
-/// skeleton so a hit only counts on the actual body, not a loose box.
-class _Limb {
-  final Offset a, b;
-  final double r;
-  final HitZone zone;
-  const _Limb(this.a, this.b, this.r, this.zone);
-}
-
-class Target {
-  final Rect body; // bounding box (for sizes / colour sampling)
-  final Rect head; // kept for compatibility
-  final Rect torso;
-  final Rect legs;
-  final Offset headC;
-  final double headR;
-  final List<Offset> torsoPoly;
-  final List<_Limb> limbs;
-  List<double>? shirt; // average torso RGB, filled from the camera frame
-  Target(this.body, this.head, this.torso, this.legs, this.headC, this.headR, this.torsoPoly, this.limbs);
-
-  static double _segDist(Offset p, Offset a, Offset b) {
-    final ab = b - a;
-    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
-    if (len2 == 0) return (p - a).distance;
-    final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / len2).clamp(0.0, 1.0);
-    return (p - (a + ab * t)).distance;
-  }
-
-  static bool _inPoly(Offset p, List<Offset> poly) {
-    var inside = false;
-    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      final pi = poly[i], pj = poly[j];
-      if ((pi.dy > p.dy) != (pj.dy > p.dy) && p.dx < (pj.dx - pi.dx) * (p.dy - pi.dy) / (pj.dy - pi.dy) + pi.dx) inside = !inside;
-    }
-    return inside;
-  }
-
-  /// Which part of the player a point falls on, or null if it misses.
-  HitZone? zoneAt(Offset p) {
-    if ((p - headC).distance <= headR) return HitZone.head;
-    if (torsoPoly.length >= 3 && _inPoly(p, torsoPoly)) return HitZone.body;
-    HitZone? best;
-    for (final l in limbs) {
-      if (_segDist(p, l.a, l.b) <= l.r) {
-        if (l.zone == HitZone.legs || best == null) best = l.zone;
-      }
-    }
-    return best;
-  }
-}
-
 class GameScreen extends StatefulWidget {
   final String playerName;
   final int shirt;
@@ -109,7 +61,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _detector = PoseDetector(
     options: PoseDetectorOptions(mode: PoseDetectionMode.stream, model: PoseDetectionModel.base),
   );
-  List<Target> _targets = [];
+  final _track = TargetTrack();
+  List<Target> get _targets => _track.at(DateTime.now().millisecondsSinceEpoch);
   Size _imgSize = Size.zero;
   double _maxZoom = 1;
 
@@ -127,7 +80,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   late final Map<String, int> _reserve = {for (final w in weapons) w.id: 1 << 30};
   bool _reloading = false;
   bool _firing = false;
-  bool _ads = false;
+  // held: a small zoom on every gun (AIM), a big one on guns with a scope
+  _Look _look = _Look.hip, _held = _Look.hip;
+  bool get _ads => _look != _Look.hip;
+  bool get _scoped => _look == _Look.scope;
+  double get _zoomTo => switch (_look) {
+        _Look.hip => 1.0,
+        _Look.aim => math.min(_maxZoom, weapon.adsZoom),
+        _Look.scope => math.min(_maxZoom, weapon.scopeZoom),
+      };
+  // through the scope the hands' small tremble shows
+  Offset get _sway => _scoped ? Offset(math.sin(_clockT * 1.15) * 4.2 + math.sin(_clockT * 2.9) * 1.1, math.sin(_clockT * 1.7 + .6) * 3.4 + math.cos(_clockT * 3.7) * .8) : Offset.zero;
   DateTime _lastShot = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _autoTimer;
 
@@ -199,6 +162,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   double _scan = 0;
 
   // multiplayer
+  final _book = HitBook();
+  int _quietSince = 0; // the last time I was hit
+  double _healIn = 1;
+  int _xpWon = 0;
+  bool _left = false;
+  String? _nemesis; // who took me down last
   MatchSession? get _s => widget.session;
   StreamSubscription<MatchEvent>? _evSub;
   double _hurtT = 1; // damage flash progress
@@ -209,7 +178,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   double? _hitDir; // relative bearing of the last shooter, degrees
   double _hitDirT = 1;
   final Map<String, DateTime> _pings = {}; // enemies shown on radar after they fire
-  final DateTime _openedAt = DateTime.now();
+  DateTime _openedAt = DateTime.now();
   bool get _countingDown => _s != null && DateTime.now().difference(_openedAt).inMilliseconds < 3200;
 
   Weapon get weapon => weapons[_wep];
@@ -239,7 +208,21 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
   void _onSession() {
     if (!mounted) return;
-    if (_s!.closed) Navigator.of(context).popUntil((r) => r.isFirst);
+    if (_s!.closed) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    } else if (_s!.state == 'lobby') {
+      _toRoom();
+    }
+  }
+
+  /// Hits worth coins and points: a health bar takes many more of them.
+  int _paidHits(PlayerState me) => _s!.mode == GameMode.hp ? me.hits ~/ 5 : me.hits;
+  int _paid(PlayerState me, bool won) => me.kills * RC.coinsPerKill + _paidHits(me) * RC.coinsPerHit + (won ? RC.coinsWin : RC.coinsPlay);
+
+  void _toRoom() {
+    if (_left) return;
+    _left = true;
+    Navigator.of(context).pop();
   }
 
   String _nameOf(String id) => _s?.players[id]?.name ?? '?';
@@ -249,8 +232,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (e.from != s.myId) _pings[e.from] = DateTime.now();
     if (e.to == s.myId) {
       _hurtT = 0;
+      _quietSince = DateTime.now().millisecondsSinceEpoch;
+      if (e.kill) _nemesis = e.from;
       Buzz.hurt();
-      _hurtAmt = (0.12 + e.dmg / 160).clamp(0.12, 0.45);
+      _hurtAmt = (0.2 + e.dmg / s.maxHp * 2).clamp(0.2, 0.55);
       final shooter = s.players[e.from], mine = _geo?.last;
       if (shooter != null && shooter.hasLoc && mine != null) {
         final b = Geo.bearing(mine.latitude, mine.longitude, shooter.lat!, shooter.lng!);
@@ -449,7 +434,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _clockT += dt;
     if (_solo) {
       final size = MediaQuery.of(context).size;
-      _zoom += ((_ads ? math.min(_maxZoom, weapon.adsZoom) : 1.0) - _zoom) * math.min(1, dt * 14);
+      _zoom += (_zoomTo - _zoom) * math.min(1, dt * 14);
       _light.tick(dt);
       if (_cam != null && !_watching) _watchPicture();
       if (_motion.steered) {
@@ -514,10 +499,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (me != null) {
         final won = _s!.winner == _s!.myId || (_s!.teams && _s!.winner == me.team);
         Standings.record(name: me.name, kills: me.kills, hits: me.hits, won: won);
-        Wallet.addCoins(me.kills * RC.coinsPerKill + me.hits * RC.coinsPerHit + (won ? RC.coinsWin : RC.coinsPlay));
+        _stopFire();
+        _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won);
+        Progress.add(_xpWon);
+        _s!.finish(shots: _shots, landed: _hits, heads: _heads).catchError((_) {});
+        Wallet.addCoins(_paid(me, won));
       }
     }
-    if (_s != null && _s!.state == 'playing') _recorded = false;
+    if (_s != null && _s!.state == 'playing' && _recorded) {
+      _recorded = false;
+      _freshMatch();
+    }
+    _sendHits();
+    _heal(dt);
     final alive = _s?.me?.alive ?? true;
     if (alive && !_wasAlive) _grenades = Store.grenadesPerLife;
     _wasAlive = alive;
@@ -532,7 +526,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   /// AIM, grenade and FIRE stand at the sides: no enemy marker goes there.
   EdgeInsets _markerRoom(BuildContext context) {
     final pad = MediaQuery.of(context).padding;
-    return EdgeInsets.fromLTRB(pad.left + 118, 40, pad.right + 128, 40);
+    return EdgeInsets.fromLTRB(pad.left + (weapon.scopeZoom > 0 ? 198 : 118), 40, pad.right + 128, 40);
   }
 
   bool get _motionReady => !_solo || (_view != null && _motion.ready);
@@ -610,7 +604,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         }
         if (!_motion.steered) return;
         final flipped = (input.sensorOrientation - 90 + 360) % 360 == 180;
-        _turn.frame(p.bytes, img.width, img.height, p.bytesPerRow, fov: cameraFov, flipped: flipped, zoom: _ads ? math.min(_maxZoom, weapon.adsZoom) : 1);
+        _turn.frame(p.bytes, img.width, img.height, p.bytesPerRow, fov: cameraFov, flipped: flipped, zoom: _zoomTo);
       });
     } catch (_) {
       // without it the enemies in front can still be played by tilting
@@ -647,13 +641,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           : Size(img.width.toDouble(), img.height.toDouble());
       final targets = <Target>[];
       for (final pose in poses) {
-        final t = _targetFromPose(pose);
+        final t = Target.fromPose(pose, upright);
         if (t != null) {
-          if (_s != null) t.shirt = _sampleColor(img, t.torso, rot);
+          if (_s != null && t.torso != null) t.shirt = _sampleColor(img, t.torso!, rot);
           targets.add(t);
         }
       }
-      _targets = targets;
+      _track.update(targets, DateTime.now().millisecondsSinceEpoch);
       _imgSize = upright;
     } catch (_) {
       // a dropped frame is fine
@@ -794,76 +788,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     );
   }
 
-  Target? _targetFromPose(Pose pose) {
-    PoseLandmark? lm(PoseLandmarkType t) {
-      final l = pose.landmarks[t];
-      return (l != null && l.likelihood > 0.5) ? l : null;
-    }
-
-    Offset? pt(PoseLandmarkType t) {
-      final l = lm(t);
-      return l == null ? null : Offset(l.x, l.y);
-    }
-
-    final ls = pt(PoseLandmarkType.leftShoulder), rs = pt(PoseLandmarkType.rightShoulder);
-    if (ls == null || rs == null) return null; // need at least the shoulders
-    final shoulderW = math.max((ls - rs).distance, 10.0);
-    final lh = pt(PoseLandmarkType.leftHip), rh = pt(PoseLandmarkType.rightHip);
-
-    // head: centre of the face landmarks, radius from shoulder width
-    final face = [
-      PoseLandmarkType.nose, PoseLandmarkType.leftEye, PoseLandmarkType.rightEye,
-      PoseLandmarkType.leftEar, PoseLandmarkType.rightEar,
-    ].map(pt).whereType<Offset>().toList();
-    final mid = (ls + rs) / 2;
-    final headC = face.isNotEmpty
-        ? face.reduce((a, b) => a + b) / face.length.toDouble() - Offset(0, shoulderW * 0.06)
-        : mid - Offset(0, shoulderW * 0.75);
-    final headR = shoulderW * 0.36;
-
-    // torso quad, slightly inflated
-    final hipL = lh ?? ls + Offset(0, shoulderW * 1.4), hipR = rh ?? rs + Offset(0, shoulderW * 1.4);
-    final center = (ls + rs + hipL + hipR) / 4;
-    final torsoPoly = [ls, rs, hipR, hipL].map((p) => center + (p - center) * 1.12).toList();
-
-    final limbs = <_Limb>[];
-    void limb(PoseLandmarkType a, PoseLandmarkType b, double r, HitZone z) {
-      final pa = pt(a), pb = pt(b);
-      if (pa != null && pb != null) limbs.add(_Limb(pa, pb, r, z));
-    }
-
-    final armR = shoulderW * 0.13, legR = shoulderW * 0.17;
-    limb(PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow, armR, HitZone.arms);
-    limb(PoseLandmarkType.leftElbow, PoseLandmarkType.leftWrist, armR * 0.85, HitZone.arms);
-    limb(PoseLandmarkType.rightShoulder, PoseLandmarkType.rightElbow, armR, HitZone.arms);
-    limb(PoseLandmarkType.rightElbow, PoseLandmarkType.rightWrist, armR * 0.85, HitZone.arms);
-    limb(PoseLandmarkType.leftHip, PoseLandmarkType.leftKnee, legR, HitZone.legs);
-    limb(PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle, legR * 0.8, HitZone.legs);
-    limb(PoseLandmarkType.rightHip, PoseLandmarkType.rightKnee, legR, HitZone.legs);
-    limb(PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle, legR * 0.8, HitZone.legs);
-
-    // bounding boxes
-    final all = [headC - Offset(headR, headR), headC + Offset(headR, headR), ...torsoPoly, for (final l in limbs) ...[l.a, l.b]];
-    var x0 = all.first.dx, x1 = x0, y0 = all.first.dy, y1 = y0;
-    for (final p in all) {
-      x0 = math.min(x0, p.dx);
-      x1 = math.max(x1, p.dx);
-      y0 = math.min(y0, p.dy);
-      y1 = math.max(y1, p.dy);
-    }
-    final body = Rect.fromLTRB(x0, y0, x1, y1);
-    var tx0 = torsoPoly.first.dx, tx1 = tx0, ty0 = torsoPoly.first.dy, ty1 = ty0;
-    for (final p in torsoPoly) {
-      tx0 = math.min(tx0, p.dx);
-      tx1 = math.max(tx1, p.dx);
-      ty0 = math.min(ty0, p.dy);
-      ty1 = math.max(ty1, p.dy);
-    }
-    final torso = Rect.fromLTRB(tx0, ty0, tx1, ty1);
-    final legs = Rect.fromLTRB(x0, ty1, x1, math.max(y1, ty1 + 1));
-    return Target(body, Rect.fromCircle(center: headC, radius: headR), torso, legs, headC, headR, torsoPoly, limbs);
-  }
-
   /// The person under the crosshair (screen centre = image centre).
   ({Target t, HitZone zone})? _aimed([Offset screenOffset = Offset.zero]) {
     if (_imgSize.isEmpty) return null;
@@ -923,7 +847,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       Future.delayed(const Duration(milliseconds: 380), () => _work('shotgun_pump'));
     }
     // accuracy: weapon base spread (hip / aimed) plus bloom from firing
-    final radius = (_ads ? w.adsSpread : w.hipSpread) + _spread * 0.6;
+    final radius = (_scoped ? .5 : (_ads ? w.adsSpread : w.hipSpread)) + _spread * (_scoped ? .3 : .6);
     Offset rnd(double r) {
       final ang = _rng.nextDouble() * math.pi * 2;
       final d = math.sqrt(_rng.nextDouble()) * r;
@@ -935,7 +859,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
 
     // trace the shot (or each shotgun pellet) and draw a laser for each
     final Map<Target, List<HitZone>> hitsOn = {};
-    final center = MediaQuery.of(context).size.center(Offset.zero);
+    final sway = _sway, center = MediaQuery.of(context).size.center(sway);
     final Map<Drone, int> droneDmg = {};
     final Map<Soldier, int> solDmg = {};
     final Set<Soldier> solHead = {};
@@ -950,7 +874,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         if (met.head) solHead.add(so);
       }
       if (met?.cover != null) coverHit = true;
-      final a = _solo ? null : _aimed(off);
+      final a = _solo ? null : _aimed(off + sway);
       if (dr != null && _drill.onEye(dr, center + off, _view!)) precise = true;
       if (dr != null) droneDmg[dr] = (droneDmg[dr] ?? 0) + w.damage * (w.pellets > 1 ? 1 : 2);
       if (a != null) hitsOn.putIfAbsent(a.t, () => []).add(a.zone);
@@ -996,7 +920,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       // the target that took the most pellets
       final t = hitsOn.keys.reduce((x, y) => hitsOn[x]!.length >= hitsOn[y]!.length ? x : y);
       final zones = hitsOn[t]!;
-      final dmg = zones.fold<int>(0, (sum, z) => sum + w.damageFor(z));
+      final now = DateTime.now().millisecondsSinceEpoch, full = _s?.maxHp ?? Combat.hp;
+      final near = Combat.nearness(t.shoulders / _imgSize.height, _zoomTo);
+      final dmg = zones.fold<double>(0, (sum, z) => sum + Combat.damage(w, z, near: near, full: full));
       final head = zones.contains(HitZone.head);
       final zone = head ? HitZone.head : (zones.contains(HitZone.body) ? HitZone.body : zones.first);
       _hits++;
@@ -1008,20 +934,17 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           _say(pick.reason ?? '', kHudDim);
         } else {
           _hitMarker(false, head);
-          _addDmg(dmg, head: head);
-          _say(zone.label, head ? kHudRed : kHudWhite);
-          _s!.hit(to: victim, zone: zone, damage: dmg, weapon: w.code).then((kill) {
-            if (kill && mounted) {
-              _hitMarker(true, head);
-              _say('${tr('eliminated')}  ${_nameOf(victim)}', kHudRed);
+          if (_s!.mode == GameMode.hits) {
+            if (_book.count(victim, now)) _book.add(victim, dmg, zone, now);
+          } else {
+            final through = _book.allow(victim, dmg, full, now);
+            if (through > 0) {
+              _addDmg(math.max(1, through.round()), head: head);
+              _book.add(victim, through, zone, now);
             }
-          }).catchError((_) {});
+          }
+          _say(zone.label, head ? kHudRed : kHudWhite);
         }
-      } else {
-        final kill = dmg >= 100;
-        _hitMarker(kill, head);
-        _addDmg(dmg, head: head, kill: kill);
-        _say(kill ? tr('eliminated') : zone.label, head || kill ? kHudRed : kHudWhite);
       }
     }
     if (_ammo[w.id] == 0) {
@@ -1033,7 +956,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final w = weapon;
     if (_reloading || _ammo[w.id] == w.mag || (_reserve[w.id] ?? 0) <= 0) return;
     _stopFire();
-    _setAds(false);
+    _setLook(_Look.hip);
     _reloading = true;
     final ms = w.reloadMs;
     if (w.id != 'shotgun') _wc.startReload(ms);
@@ -1072,6 +995,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _reserve[w.id] = _reserve[w.id]! - take;
       _reloading = false;
       _wc.setReloading(false);
+      if (!_aiming) _setLook(_held); // still holding the button
     });
   }
 
@@ -1082,13 +1006,64 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     Buzz.click();
   }
 
-  Future<void> _setAds(bool on) async {
-    if (on == _ads) return;
-    _ads = on;
-    _wc.setAds(on);
+  /// The AIM or SCOPE button went down, or was let go (hip).
+  void _hold(_Look l) {
+    _held = l;
+    if (l != _Look.hip) Tap.click();
+    if (!_reloading && !_aiming) _setLook(l);
+  }
+
+  Future<void> _setLook(_Look l) async {
+    if (l == _look) return;
+    _look = l;
+    _wc.setAds(l == _Look.aim);
     try {
-      await _cam?.setZoomLevel(on ? math.min(_maxZoom, weapon.adsZoom) : 1.0);
+      await _cam?.setZoomLevel(_zoomTo);
     } catch (_) {}
+  }
+
+  /// Sends what was gathered, a few times a second.
+  void _sendHits() {
+    final s = _s;
+    if (s == null) return;
+    for (final e in _book.due(DateTime.now().millisecondsSinceEpoch).entries) {
+      final b = e.value;
+      s.hit(to: e.key, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code).then((kill) {
+        if (kill && mounted) {
+          _hitMarker(true, b.zone == HitZone.head);
+          _say('${tr('eliminated')}  ${_nameOf(e.key)}', kHudRed);
+        }
+      }).catchError((_) {});
+    }
+  }
+
+  /// Out of the line of fire for a while: health comes back slowly.
+  void _heal(double dt) {
+    final s = _s, me = s?.me;
+    if (s == null || me == null || s.state != 'playing' || s.mode != GameMode.hp || !me.alive || Combat.healPerSecond <= 0) return;
+    if ((DateTime.now().millisecondsSinceEpoch - _quietSince) / 1000 < Combat.healAfter || me.hp >= s.maxHp * Combat.healUpTo) return;
+    _healIn -= dt;
+    if (_healIn > 0) return;
+    _healIn = 1;
+    s.heal(s.maxHp * Combat.healPerSecond).catchError((_) {});
+  }
+
+  /// A rematch in the same screen: start clean, with the countdown.
+  void _freshMatch() {
+    _openedAt = DateTime.now();
+    _nemesis = null;
+    _shots = _hits = _heads = 0;
+    _grenades = Store.grenadesPerLife;
+    _book.clear();
+    _feed.clear();
+    _pings.clear();
+    for (final w in weapons) {
+      _ammo[w.id] = w.mag;
+    }
+    for (final d in const [0, 1000, 2000]) {
+      Future.delayed(Duration(milliseconds: d), () => mounted ? Sfx.instance.play('empty', volume: .9) : null);
+    }
+    Future.delayed(const Duration(milliseconds: 3000), () => mounted ? Sfx.instance.play('kill') : null);
   }
 
   void _hitMarker(bool kill, [bool head = false]) {
@@ -1103,7 +1078,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final s = _s, me = s?.me;
     if (s == null) return (_soloHp / DroneDrill.maxHp).clamp(0.0, 1.0);
     if (me == null) return 1;
-    if (s.mode == GameMode.hp) return (me.hp / 100).clamp(0.0, 1.0);
+    if (s.mode == GameMode.hp) return (me.hp / s.maxHp).clamp(0.0, 1.0);
     return (1 - me.hitsTaken / math.max(1, s.target)).clamp(0.0, 1.0);
   }
 
@@ -1111,7 +1086,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final s = _s, me = s?.me;
     if (s == null) return '${_soloHp.ceil()}';
     if (me == null) return '100';
-    if (s.mode == GameMode.hp) return '${me.hp.round()}';
+    if (s.mode == GameMode.hp) return '${me.hp.ceil()}';
     return '${math.max(0, s.target - me.hitsTaken)}';
   }
 
@@ -1140,7 +1115,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   bool _holdGrenade() {
     if (!_canThrow) return false;
     _stopFire();
-    _setAds(false);
+    _setLook(_Look.hip);
     _aiming = true;
     _landing = null;
     _aimTick(0);
@@ -1255,7 +1230,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (s.teams && me != null && p.team == me.team) continue;
           final d = Geo.distance(lat, lng, p.lat!, p.lng!);
           final reach = radiusM + math.min(6.0, (p.acc ?? 8) * 0.5);
-          if (d <= reach) victims[p.id] = (100 * math.pow(1 - d / (reach + 0.01), 0.7)).round().clamp(15, 100);
+          if (d <= reach) victims[p.id] = (100 * math.pow(1 - d / (reach + 0.01), 0.7)).round().clamp(20, 100);
         }
       }
       // someone in view near the blast also counts, even without GPS
@@ -1271,9 +1246,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         return;
       }
       for (final e in victims.entries) {
+        final dmg = s.maxHp * Combat.grenade * e.value / 100;
         _hitMarker(false);
-        _addDmg(e.value, at: land - const Offset(0, 40));
-        s.hit(to: e.key, zone: HitZone.body, damage: e.value, weapon: 'GRENADE').then((kill) {
+        _addDmg(dmg.round(), at: land - const Offset(0, 40));
+        s.hit(to: e.key, zone: HitZone.body, damage: dmg, weapon: 'GRENADE').then((kill) {
           if (kill && mounted) {
             _hitMarker(true);
             _say('${t('eliminated')}  ${_nameOf(e.key)}', kHudRed);
@@ -1330,6 +1306,36 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       return;
     }
     Navigator.of(context).pop();
+  }
+
+  Widget _victory(MatchSession s) {
+    final me = s.me, won = s.winner == s.myId || (s.teams && me != null && s.winner == me.team);
+    final list = s.players.values.toList()..sort((a, b) => b.score(s.mode).compareTo(a.score(s.mode)));
+    // ties go to the player the match was decided by
+    final first = list.indexWhere((p) => p.id == s.winner);
+    if (first > 0) list.insert(0, list.removeAt(first));
+    final r = s.rematch, foe = s.players[_nemesis] ?? (won || s.teams ? null : s.players[s.winner]);
+    return VictoryScreen(
+      won: won,
+      headline: s.winner == null ? '' : (s.teams ? t(s.winner == 'A' ? 'reds_won' : 'blues_won') : t('won', [s.players[s.winner]?.name ?? ''])),
+      players: [
+        for (final p in list)
+          VictoryRow(name: p.name, me: p.id == s.myId, onPodium: !s.teams || p.team == s.winner, score: p.score(s.mode), kills: p.kills, hits: p.hits, deaths: p.deaths, accuracy: p.accuracy, byKills: s.mode == GameMode.hp),
+      ],
+      nemesis: foe?.name,
+      xpWon: _xpWon,
+      xp: Progress.xp.value,
+      coins: me == null ? 0 : _paid(me, won),
+      asked: me?.again ?? false,
+      want: r.want,
+      all: r.all,
+      onRematch: () => s.askRematch().catchError((_) {}),
+      onStartNow: s.isHost && r.want >= 2 && r.want < r.all ? () => s.start() : null,
+      onRoom: () {
+        if (s.isHost) s.backToLobby();
+        _toRoom();
+      },
+    );
   }
 
   Widget _pauseMenu() {
@@ -1448,10 +1454,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   @override
   Widget build(BuildContext context) {
     final cam = _cam;
-    final aim = _aimed();
+    final aim = _aimed(_sway);
     final size = MediaQuery.of(context).size;
     final pad = MediaQuery.of(context).padding;
-    final sniperScope = _ads && weapon.id == 'sniper';
+    final sniperScope = _scoped, sway = _sway;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1495,7 +1501,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           if (_dronesMode && _view != null)
             IgnorePointer(child: Transform.translate(offset: _shake, child: CustomPaint(size: size, painter: DronePainter(_drill, _view!, _droneArt, _clockT, smear: _smear, light: _light, keep: _markerRoom(context))))),
           if (!sniperScope) IgnorePointer(child: WeaponView(weapon: weapon, controller: _wc, motion: _motion)),
-          if (sniperScope) const IgnorePointer(child: _SniperScope()),
+          if (sniperScope) IgnorePointer(child: CustomPaint(size: size, painter: _ScopePainter(sway, _zoomTo))),
           IgnorePointer(child: CustomPaint(size: size, painter: ShotPainter(_beams, _impacts))),
 
           // solo: only a pin-point, the gun itself does the aiming
@@ -1626,11 +1632,26 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             key: const ValueKey('aim'),
             left: 34 + pad.left,
             bottom: size.height * 0.1,
-            child: HudButton(size: 66, ring: const Color(0xDDFFFFFF), active: _ads, onTap: () {
-              Tap.click();
-              _setAds(!_ads);
-            }, child: Text(t('aim'), style: teko(16 * Lang.k).copyWith(fontStyle: FontStyle.italic))),
+            child: HudButton(size: 66, ring: const Color(0xDDFFFFFF), active: _look == _Look.aim, onDown: () => _hold(_Look.aim), onUp: () => _hold(_Look.hip), child: Text(t('aim'), style: teko(16 * Lang.k).copyWith(fontStyle: FontStyle.italic))),
           ),
+          // the big scope, for guns that have one in real life
+          if (weapon.scopeZoom > 0)
+            Positioned(
+              key: const ValueKey('scope'),
+              left: 34 + pad.left + 66 + 14,
+              bottom: size.height * 0.1,
+              child: HudButton(
+                size: 66,
+                ring: const Color(0xDDFFFFFF),
+                active: _scoped,
+                onDown: () => _hold(_Look.scope),
+                onUp: () => _hold(_Look.hip),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.gps_fixed, color: kHudWhite, size: 24),
+                  Text('${weapon.scopeZoom.round()}x', style: teko(17).copyWith(height: 1)),
+                ]),
+              ),
+            ),
           if (_s?.grenades ?? true)
             Positioned(
               key: const ValueKey('grenade'),
@@ -1723,7 +1744,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                 Text(t('respawn', [math.max(0, ((_s!.me!.respawnAt - DateTime.now().millisecondsSinceEpoch) / 1000).ceil())]), style: rubik(18)),
               ]),
             ),
-          if (_s != null && _s!.state == 'ended') _EndOverlay(session: _s!),
+          if (_s != null && _s!.state == 'ended') _victory(_s!),
           if (_paused && !_showResults) _pauseMenu(),
           if (_showResults) _resultsScreen(),
           if (_error != null || cam == null)
@@ -1757,18 +1778,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 }
 
-class _SniperScope extends StatelessWidget {
-  const _SniperScope();
-
-  @override
-  Widget build(BuildContext context) => CustomPaint(painter: _ScopePainter(), size: Size.infinite);
-}
+/// How the player looks: from the hip, a little closer, or through the scope.
+enum _Look { hip, aim, scope }
 
 class _ScopePainter extends CustomPainter {
+  final Offset sway;
+  final double zoom;
+  const _ScopePainter(this.sway, this.zoom);
+
   @override
   void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final r = size.height * 0.46;
+    final c = size.center(sway);
+    final r = size.height * 0.47;
     final outer = Path()..addRect(Offset.zero & size);
     final hole = Path()..addOval(Rect.fromCircle(center: c, radius: r));
     canvas.drawPath(Path.combine(PathOperation.difference, outer, hole), Paint()..color = Colors.black);
@@ -1797,10 +1818,12 @@ class _ScopePainter extends CustomPainter {
       canvas.drawLine(Offset(c.dx - d, c.dy - 5), Offset(c.dx - d, c.dy + 5), p);
     }
     canvas.drawCircle(c, 2.5, Paint()..color = const Color(0xFFFF3B47));
+    final x = TextPainter(text: TextSpan(text: '${zoom.toStringAsFixed(zoom % 1 == 0 ? 0 : 1)}x', style: teko(17, color: kHudDim)), textDirection: TextDirection.ltr)..layout();
+    x.paint(canvas, c + Offset(r * .62, r * .62));
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _ScopePainter old) => true;
 }
 
 
@@ -1839,57 +1862,6 @@ class _ScoreBoard extends StatelessWidget {
   }
 }
 
-class _EndOverlay extends StatelessWidget {
-  final MatchSession session;
-  const _EndOverlay({required this.session});
-
-  @override
-  Widget build(BuildContext context) {
-    final s = session;
-    final w = s.winner;
-    final me = s.me;
-    final won = w != null && (w == s.myId || (s.teams && me != null && w == me.team));
-    final title = won ? t('victory') : t('defeat');
-    final who = w == null
-        ? ''
-        : s.teams
-            ? (w == 'A' ? t('reds_won') : t('blues_won'))
-            : t('won', [s.players[w]?.name ?? '']);
-    final list = s.players.values.toList()..sort((a, b) => b.score(s.mode).compareTo(a.score(s.mode)));
-    return Container(
-      color: const Color(0xDD000000),
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title, style: teko(80 * Lang.k, color: won ? kHudGold : kHudRed)),
-          Text(who, style: rubik(20)),
-          const SizedBox(height: 12),
-          for (final p in list.take(6))
-            Text(t('score_row', [p.name, p.hits, p.kills, p.deaths]), style: rubik(15, color: p.id == s.myId ? kHudGold : kHudWhite, w: FontWeight.w400)),
-          const SizedBox(height: 16),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            if (s.isHost)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: FilledButton(onPressed: s.start, child: Text(t('rematch'))),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: OutlinedButton(
-                onPressed: () {
-                  if (s.isHost) s.backToLobby();
-                  Navigator.of(context).pop();
-                },
-                child: Text(t('back_room')),
-              ),
-            ),
-          ]),
-        ],
-      ),
-    );
-  }
-}
 
 
 /// Red arc around the crosshair pointing to where the last shot came from.

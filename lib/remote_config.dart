@@ -4,7 +4,9 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'combat.dart';
 import 'match.dart';
+import 'progress.dart';
 
 /// Everything the admin dashboard can change without a new app version:
 /// prices, rewards, ads, announcements, events, maintenance.
@@ -76,6 +78,11 @@ class RC {
     coinsPerHit = _v(rw, 'hit', coinsPerHit);
     coinsWin = _v(rw, 'win', coinsWin);
     coinsPlay = _v(rw, 'play', coinsPlay);
+    Progress.perKill = _v(rw, 'xpKill', Progress.perKill);
+    Progress.perHit = _v(rw, 'xpHit', Progress.perHit);
+    Progress.win = _v(rw, 'xpWin', Progress.win);
+    Progress.play = _v(rw, 'xpPlay', Progress.play);
+    if (m['combat'] is Map) Combat.apply(m['combat'] as Map);
     final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
     adsEnabled = _v(ad, 'enabled', adsEnabled);
     interstitialEvery = _v(ad, 'interstitialEvery', interstitialEvery);

@@ -60,6 +60,19 @@ elif WHAT == 'icon':  # two real players, red against blue; icon.py adds the bea
     camera((.02, 3.6, 1.5), (.02, 0, 1.44), 66, 0, None, 700, 700); upd()
     from bpy_extras.object_utils import world_to_camera_view as wc
     json.dump({k: [list(wc(sc, sc.camera, a)), list(wc(sc, sc.camera, a + d * 1.2))] for k, (a, d) in mz.items()}, open(OUTF[:-4] + '.json', 'w'))
+elif WHAT.startswith('podium'):  # podium1..3: how many stand on it; the names go over the steps in the app
+    import json; from bpy_extras.object_utils import world_to_camera_view as wc
+    CNT = int(WHAT[-1]); WIN = mk(gpitch=34, bz=-.20, by=.05, lean=-3, nod=-3, hyaw=-18, gyaw=38); STEP = ((0, .60, WIN, '03', -8, (1, .62, .16)), (1.12, .36, READY, '01', -10, (.55, .72, 1)), (-1.12, .22, READY, '04', 12, (1, .36, .14))); tops = []
+    def metal(col, rough, em=0):
+        m = bpy.data.materials.new('p'); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']; b.inputs['Base Color'].default_value = (*col, 1); b.inputs['Metallic'].default_value = 0 if em else .85; b.inputs['Roughness'].default_value = rough; b.inputs['Emission Color'].default_value = (*col, 1); b.inputs['Emission Strength'].default_value = em; return m
+    def box(at, size, m, bev=.012): bpy.ops.mesh.primitive_cube_add(size=1, location=at); o = bpy.context.object; o.scale = size; bpy.ops.object.transform_apply(location=False, rotation=False); d = o.modifiers.new('b', 'BEVEL'); d.width = bev; d.segments = 3; o.data.materials.append(m)
+    steel = metal((.045, .055, .07), .38); dark = metal((.02, .024, .03), .5)
+    for i, (x, h, p, who, yaw, col) in enumerate(STEP):
+        box((x, 0, h / 2), (1.1, 1.0, h), steel); box((x, 0, h + .012), (1.06, .96, .024), dark); box((x, .505, h - .045), (1.0, .012, .022), metal(col, .4, 3.5), .002)
+        bpy.ops.object.text_add(location=(x, .507, h * .42), rotation=(rad(90), 0, rad(180))); o = bpy.context.object; o.data.body = str(i + 1); o.data.size = min(.46, h * .8); o.data.extrude = .012; o.data.align_x = 'CENTER'; o.data.align_y = 'CENTER'; o.data.materials.append(metal(col, .35, 1.3)); tops.append((x, .5, h))
+        if i < CNT: pose(p, who); stamp((x, -.05, h + .024), yaw)
+    done(); floor(); hdri(KR + '/h/depot.hdr', .13, 20); area((-1.2, -3.2, 4.2), (0, 0, 1.8), 620, .9, (1, .72, .34)); area((2.8, -2.4, 3), (.9, 0, 1.4), 380, .8, (.25, .5, 1)); area((-3.4, -2, 3), (-1, 0, 1.2), 300, .8, (1, .25, .12)); area((1.0, 4.2, 3.4), (0, 0, 1.7), 230, 1.6, (1, .95, .88)); haze(.012)
+    camera((-1.15, 6.1, 1.45), (-1.15, 0, 1.17), 36, 3.2, 6.0, 2400, 1080); upd(); json.dump([list(wc(sc, sc.camera, V(t)))[:2] for t in tops], open(OUTF[:-4] + '.json', 'w'))
 elif WHAT == 'home':
     done(); floor(); props('concrete_road_barrier_02', (-3.1, -1.4, 0), 24); props('old_military_crate', (2.9, -.9, 0), -28); props('wooden_military_crate', (3.0, -1.9, 0), 12); props('metal_jerrycan_green' if os.path.exists(KR + '/m/metal_jerrycan_green') else 'ammo_box', (2.05, -.3, 0), 30)
     hdri(KR + '/h/depot.hdr', .5, 20); area((-1.5, -5, 4.5), (0, 0, 0), 500, 2, (.6, .78, 1)); camera((0, 5.2, 1.5), (0, 0, 1.25), 30, 1.8, 3.6, 2400, 1080)

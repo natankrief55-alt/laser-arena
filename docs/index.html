@@ -64,6 +64,7 @@ tr:hover td{background:#ffffff05}
     <div class="brand" style="padding:4px 8px 16px"><div class="logo"></div>LASER LIVE</div>
     <div class="item on" data-p="ov">📊 סקירה</div>
     <div class="item" data-p="store">💰 חנות ומחירים</div>
+    <div class="item" data-p="combat">🎯 קרב</div>
     <div class="item" data-p="rewards">🎁 תגמולים</div>
     <div class="item" data-p="ads">📺 פרסומות</div>
     <div class="item" data-p="msg">📣 הודעות ואירועים</div>
@@ -108,6 +109,32 @@ tr:hover td{background:#ffffff05}
       </div>
     </section>
 
+    <!-- combat -->
+    <section id="p-combat" class="hide">
+      <div class="top"><h1>קרב חי</h1><button id="save-combat" class="ok">שמירה ופרסום</button></div>
+      <div class="grid2">
+        <div class="card"><h2>חיים ונזק</h2><div class="row">
+          <div><label>חיים מלאים</label><input type="number" id="c-hp"></div>
+          <div><label>מחסנית שלמה בראש מורידה (% מהחיים)</label><input type="number" id="c-magPower"></div>
+          <div><label>מקסימום נזק בשנייה (% מהחיים)</label><input type="number" id="c-perSecond"></div>
+          <div><label>נזק רימון במרכז (% מהחיים)</label><input type="number" id="c-grenade"></div></div>
+          <p class="note" id="c-note" style="margin-top:14px"></p></div>
+        <div class="card"><h2>איפה פגעו (גוף = 1)</h2><div class="row">
+          <div><label>ראש</label><input type="number" step="0.05" id="c-head"></div>
+          <div><label>ראש מקרוב מאוד</label><input type="number" step="0.05" id="c-closeHead"></div>
+          <div><label>גוף</label><input type="number" step="0.05" id="c-body"></div>
+          <div><label>ידיים</label><input type="number" step="0.05" id="c-arms"></div>
+          <div><label>רגליים</label><input type="number" step="0.05" id="c-legs"></div></div></div>
+        <div class="card"><h2>התאוששות בלי להיפגע</h2><div class="row">
+          <div><label>מתחילה אחרי (שניות)</label><input type="number" id="c-healAfter"></div>
+          <div><label>קצב (% בשנייה, 0 = כבוי)</label><input type="number" id="c-healPerSecond"></div>
+          <div><label>עד (% מהחיים)</label><input type="number" id="c-healUpTo"></div></div></div>
+        <div class="card"><h2>מצב "פגיעות"</h2>
+          <label>זמן בין פגיעות שנספרות באותו שחקן (אלפיות שנייה)</label><input type="number" step="100" id="c-hitGapMs"></div>
+      </div>
+      <p class="muted">השינוי נכנס לתוקף מיד. כמות החיים המלאה מתחלפת במשחק הבא.</p>
+    </section>
+
     <!-- rewards -->
     <section id="p-rewards" class="hide">
       <div class="top"><h1>תגמולים</h1><button id="save-rewards" class="ok">שמירה ופרסום</button></div>
@@ -117,6 +144,12 @@ tr:hover td{background:#ffffff05}
         <div><label>בונוס ניצחון</label><input type="number" id="r-win"></div>
         <div><label>השתתפות במשחק</label><input type="number" id="r-play"></div>
       </div></div>
+      <div class="card" style="margin-top:14px"><h2>נקודות ניסיון (XP) לדרגה</h2><div class="row">
+        <div><label>לחיסול</label><input type="number" id="r-xpKill"></div>
+        <div><label>לפגיעה</label><input type="number" id="r-xpHit"></div>
+        <div><label>לניצחון</label><input type="number" id="r-xpWin"></div>
+        <div><label>להשתתפות</label><input type="number" id="r-xpPlay"></div>
+      </div><p class="muted">במצב "חיים ונזק" כל 5 פגיעות נספרות כאחת, גם במטבעות וגם ב-XP.</p></div>
     </section>
 
     <!-- ads -->
@@ -233,10 +266,12 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
   if (it.dataset.p === 'players') recent();
 });
 
+const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
 let config = {};
 const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
-  rewards: { kill: 10, hit: 2, win: 60, play: 15 },
+  rewards: { kill: 10, hit: 2, win: 60, play: 15, xpKill: 40, xpHit: 4, xpWin: 150, xpPlay: 60 },
+  combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
   event: { on: true, title: 'SNIPER DUEL', weapon: 3 },
@@ -255,6 +290,9 @@ function fillForms() {
   renderPacks();
   $('s-gren').value = st.grenadesPrice; $('s-laser').value = st.laserPrice; $('s-welcome').value = st.welcomeCoins; $('s-spins').value = st.spinsPerDay; $('s-sale').value = Math.round((st.saleDiscount || 0) * 100);
   const r = config.rewards; $('r-kill').value = r.kill; $('r-hit').value = r.hit; $('r-win').value = r.win; $('r-play').value = r.play;
+  for (const k of XP) $('r-' + k).value = r[k];
+  for (const k in DEF.combat) $('c-' + k).value = PCT.includes(k) ? Math.round(config.combat[k] * 1000) / 10 : config.combat[k];
+  combatNote();
   const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
@@ -272,12 +310,24 @@ function renderPacks() {
 $('addpack').onclick = () => { config.store.packs.push({ coins: 1000, price: 9.9, bonus: 0 }); renderPacks(); };
 
 const num = (id) => +$(id).value || 0;
+const readCombat = () => Object.fromEntries(Object.keys(DEF.combat).map((k) => [k, PCT.includes(k) ? num('c-' + k) / 100 : num('c-' + k)]));
+function combatNote() {
+  const c = readCombat(), best = Math.max(c.head, c.body, c.arms, c.legs) || 1;
+  const mags = (z) => (1 / (c.magPower * z / best)).toFixed(1);
+  $('c-note').textContent = c.magPower >= 1 ? 'שימו לב: אפשר להפיל שחקן במחסנית אחת בראש.' : 'כדי להפיל שחקן צריך ' + mags(c.head) + ' מחסניות בראש, ' + mags(c.body) + ' בגוף או ' + mags(c.legs) + ' ברגליים, אם כל הכדורים פוגעים.';
+}
+document.querySelectorAll('#p-combat input').forEach((i) => i.oninput = combatNote);
+$('save-combat').onclick = () => {
+  const c = readCombat();
+  if (!(c.hp >= 50 && c.magPower > 0 && c.perSecond > 0 && c.body > 0)) return toast('חיים, נזק מחסנית, נזק בשנייה וגוף חייבים להיות גדולים מאפס', true);
+  save('combat', c);
+};
 async function save(path, val, label) {
   try { await db.ref('config/' + path).set(val); toast('נשמר ופורסם לכל השחקנים ✓'); }
   catch (e) { toast('שגיאה בשמירה: ' + (e.code || e.message), true); }
 }
 $('save-store').onclick = () => save('store', { packs: config.store.packs, grenadesPrice: num('s-gren'), laserPrice: num('s-laser'), welcomeCoins: num('s-welcome'), spinsPerDay: num('s-spins'), saleDiscount: Math.min(0.9, num('s-sale') / 100) });
-$('save-rewards').onclick = () => save('rewards', { kill: num('r-kill'), hit: num('r-hit'), win: num('r-win'), play: num('r-play') });
+$('save-rewards').onclick = () => save('rewards', { kill: num('r-kill'), hit: num('r-hit'), win: num('r-win'), play: num('r-play'), ...Object.fromEntries(XP.map((k) => [k, num('r-' + k)])) });
 $('save-ads').onclick = () => save('ads', { enabled: $('a-on').checked, interstitialEvery: num('a-every'), rewardedCoins: num('a-rew') });
 $('save-msg').onclick = async () => {
   await save('event', { on: $('e-on').checked, title: $('e-title').value, weapon: +$('e-w').value });
