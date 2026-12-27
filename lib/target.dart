@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
@@ -18,6 +19,23 @@ double _segDist(Offset p, Offset a, Offset b) {
   return (p - a - ab * t).distance;
 }
 
+/// Which points of the middle of the picture belong to a person, by their
+/// outline: 0 surely not .. 255 surely. On its own it takes a coat on a chair
+/// for somebody, so it only says how far a body that was found reaches.
+class Outline {
+  static const wide = 128, high = 96;
+  final Uint8List at;
+  final Rect where;
+  const Outline(this.at, this.where);
+
+  /// Null outside the part that was looked at.
+  int? of(Offset p) {
+    if (at.length != wide * high || !where.contains(p)) return null;
+    final x = (p.dx - where.left) * wide ~/ where.width, y = (p.dy - where.top) * high ~/ where.height;
+    return at[y.clamp(0, high - 1) * wide + x.clamp(0, wide - 1)];
+  }
+}
+
 /// A person seen by the camera, in picture coordinates. Built from the body
 /// skeleton so a hit only counts on the actual body, not a loose box. Any part
 /// may be missing: behind a bench there may be only legs.
@@ -26,15 +44,24 @@ class Target {
   final Rect? torso; // where the shirt is, when it is in view
   final Offset? headC;
   final double headR;
+
+  /// The same person as found by the closer look around the crosshair.
+  Target? closer;
   final List<Offset> torsoPoly;
   final List<Limb> limbs;
 
   /// Shoulder width in picture pixels, measured or worked out from the legs.
   final double shoulders;
   List<double>? shirt; // average torso RGB, filled from the camera frame
+
+  /// How fast he moves across the picture by himself, in pixels a second.
+  Offset speed = Offset.zero;
   Target({required this.body, this.torso, this.headC, required this.headR, required this.torsoPoly, required this.limbs, required this.shoulders});
 
   bool get legsOnly => headC == null && torsoPoly.isEmpty;
+
+  /// The steadiest point of him.
+  Offset get anchor => torso?.center ?? headC ?? body.center;
 
   static bool _inPoly(Offset p, List<Offset> poly) {
     var inside = false;
@@ -46,9 +73,37 @@ class Target {
   }
 
   /// Which part of the player a point falls on, or null if it misses.
-  HitZone? zoneAt(Offset p) {
+  HitZone? zoneAt(Offset p, [Outline? outline]) {
+    final o = outline?.of(p), z = closer?._zone(p) ?? _zone(p);
+    if (z != null) return o == null || o >= 26 ? z : null;
+    if (o == null || o < 179) return null;
+    // clothes, a raised knee, a turned back: his outline goes on past the bones
+    final a = _nearest(p), b = closer?._nearest(p), n = b != null && b.off < a.off ? b : a;
+    return n.off <= shoulders * .35 ? n.zone : null;
+  }
+
+  ({double off, HitZone zone}) _nearest(Offset p) {
+    var off = double.infinity, zone = HitZone.body;
+    void near(double d, HitZone z) {
+      if (d < off) {
+        off = d;
+        zone = z;
+      }
+    }
+
+    for (var i = 0; i < torsoPoly.length; i++) {
+      near(_segDist(p, torsoPoly[i], torsoPoly[(i + 1) % torsoPoly.length]), HitZone.body);
+    }
+    if (headC != null) near(math.max(0, (p - headC!).distance - headR), HitZone.head);
+    for (final l in limbs) {
+      near(math.max(0, _segDist(p, l.a, l.b) - l.r), l.zone);
+    }
+    return (off: off, zone: zone);
+  }
+
+  HitZone? _zone(Offset p) {
     final h = headC;
-    if (h != null && (p - h).distance <= headR) return HitZone.head;
+    if (h != null && Offset(p.dx - h.dx, (p.dy - h.dy) / 1.2).distance <= headR) return HitZone.head; // taller than wide
     if (torsoPoly.length >= 3 && _inPoly(p, torsoPoly)) return HitZone.body;
     HitZone? best;
     for (final l in limbs) {
@@ -62,12 +117,12 @@ class Target {
     final frame = (Offset.zero & size).inflate(size.shortestSide * .02);
     Offset? pt(PoseLandmarkType t) {
       final l = pose.landmarks[t];
-      if (l == null || l.likelihood <= .5) return null;
+      if (l == null || l.likelihood <= .4) return null;
       final o = Offset(l.x, l.y);
       return size.isEmpty || frame.contains(o) ? o : null;
     }
 
-    final ls = pt(PoseLandmarkType.leftShoulder), rs = pt(PoseLandmarkType.rightShoulder);
+    var ls = pt(PoseLandmarkType.leftShoulder), rs = pt(PoseLandmarkType.rightShoulder);
     final lh = pt(PoseLandmarkType.leftHip), rh = pt(PoseLandmarkType.rightHip);
     final lk = pt(PoseLandmarkType.leftKnee), rk = pt(PoseLandmarkType.rightKnee);
     final la = pt(PoseLandmarkType.leftAnkle), ra = pt(PoseLandmarkType.rightAnkle);
@@ -86,22 +141,47 @@ class Target {
     measure(rh, rk, 1.55);
     measure(lk, la, 1.5);
     measure(rk, ra, 1.5);
-    final upper = ls != null && rs != null;
+    final le = pt(PoseLandmarkType.leftElbow), re = pt(PoseLandmarkType.rightElbow);
+    final lw = pt(PoseLandmarkType.leftWrist), rw = pt(PoseLandmarkType.rightWrist);
+    final lEar = pt(PoseLandmarkType.leftEar), rEar = pt(PoseLandmarkType.rightEar);
+    measure(ls, le, 1.05);
+    measure(rs, re, 1.05);
+    measure(lEar, rEar, .45);
+    final face = [pt(PoseLandmarkType.nose), pt(PoseLandmarkType.leftEye), pt(PoseLandmarkType.rightEye), lEar, rEar].whereType<Offset>().toList();
+    final faceC = face.isEmpty ? null : face.reduce((a, b) => a + b) / face.length.toDouble();
+    // half of him behind a wall: one shoulder is enough when what joins it shows
+    var upper = ls != null && rs != null;
+    if (!upper && (ls != null || rs != null)) {
+      final one = (ls ?? rs)!;
+      if (faceC != null) w = math.max(w, (faceC.dy - one.dy).abs() / .75);
+      upper = w > 0 && (faceC != null || (ls != null ? lh ?? le : rh ?? re) != null);
+      if (upper) {
+        final side = ls == null ? 1.0 : -1.0; // the left shoulder is seen on the right, unless his back is turned
+        var over = lh != null && rh != null ? (lh.dx - rh.dx) * side : (faceC != null ? 2 * (faceC.dx - one.dx) : w * .5 * side);
+        over = over.clamp(-w, w);
+        ls ??= one + Offset(over, 0);
+        rs ??= one + Offset(over, 0);
+      }
+    }
     // without shoulders a real leg must be there: a knee and what joins it
     final leg = (lk != null && (lh != null || la != null)) || (rk != null && (rh != null || ra != null));
-    if (!upper && !leg) return null;
+    // only a face over a wall
+    final peek = !upper && face.length >= 3;
+    if (!upper && !leg && !peek) return null;
+    if (peek) {
+      measure(pt(PoseLandmarkType.leftEye), pt(PoseLandmarkType.rightEye), .17);
+    }
     w = math.max(w, 10);
 
     Offset? headC;
     var poly = const <Offset>[];
+    if (peek) headC = faceC! - Offset(0, w * .06);
     if (upper) {
-      final face = [
-        PoseLandmarkType.nose, PoseLandmarkType.leftEye, PoseLandmarkType.rightEye,
-        PoseLandmarkType.leftEar, PoseLandmarkType.rightEar,
-      ].map(pt).whereType<Offset>().toList();
-      headC = face.isNotEmpty ? face.reduce((a, b) => a + b) / face.length.toDouble() - Offset(0, w * .06) : (ls + rs) / 2 - Offset(0, w * .75);
+      headC = faceC != null ? faceC - Offset(0, w * .06) : (ls! + rs!) / 2 - Offset(0, w * .75);
       // sideways the shoulders fall on one line: keep the chest its real depth
-      var a = ls, b = rs, c = rh ?? rs + Offset(0, w * 1.4), d = lh ?? ls + Offset(0, w * 1.4);
+      final across = ls! - rs!;
+      var a = ls, b = rs;
+      var c = rh ?? (lh != null ? lh - Offset(across.dx, 0) : rs + Offset(0, w * 1.4)), d = lh ?? (rh != null ? rh + Offset(across.dx, 0) : ls + Offset(0, w * 1.4));
       final flip = a.dx > b.dx ? -1.0 : 1.0, thin = w * .55 - (a.dx - b.dx).abs();
       if (thin > 0) {
         a -= Offset(thin / 2 * flip, 0);
@@ -110,7 +190,7 @@ class Target {
         d -= Offset(thin / 2 * flip, 0);
       }
       final mid = (a + b + c + d) / 4;
-      poly = [for (final p in [a, b, c, d]) mid + (p - mid) * 1.12];
+      poly = [for (final p in [a, b, c, d]) mid + (p - mid) * 1.16];
     }
     final headR = w * .36;
 
@@ -119,12 +199,15 @@ class Target {
       if (a != null && b != null) limbs.add(Limb(a, b, r, z));
     }
 
-    final armR = w * .13, legR = w * .19;
-    final le = pt(PoseLandmarkType.leftElbow), re = pt(PoseLandmarkType.rightElbow);
+    final armR = w * .17, legR = w * .235;
     limb(ls, le, armR, HitZone.arms);
-    limb(le, pt(PoseLandmarkType.leftWrist), armR * .85, HitZone.arms);
+    limb(le, lw, armR * .85, HitZone.arms);
+    limb(lw, pt(PoseLandmarkType.leftIndex) ?? pt(PoseLandmarkType.leftPinky), armR * .8, HitZone.arms);
     limb(rs, re, armR, HitZone.arms);
-    limb(re, pt(PoseLandmarkType.rightWrist), armR * .85, HitZone.arms);
+    limb(re, rw, armR * .85, HitZone.arms);
+    limb(rw, pt(PoseLandmarkType.rightIndex) ?? pt(PoseLandmarkType.rightPinky), armR * .8, HitZone.arms);
+    if (headC != null && upper) limb(headC, (ls! + rs!) / 2, w * .2, HitZone.body); // the neck
+    limb(lh, rh, legR * 1.05, HitZone.legs);
     limb(lh, lk, legR, HitZone.legs);
     limb(lk, la, legR * .8, HitZone.legs);
     limb(rh, rk, legR, HitZone.legs);
@@ -154,24 +237,40 @@ class Target {
 class TargetTrack {
   static const holdMs = 260;
   List<Target> _now = const [];
-  int _seen = 0;
+  int _seen = 0, _taken = 0;
+  Offset _owed = Offset.zero; // turned while nobody was seen
 
-  void update(List<Target> t, int now) {
-    if (t.isEmpty && now - _seen < holdMs) return;
+  /// [taken]: when the picture was taken. [slid]: how far the whole view moved
+  /// in the picture since the one before, because the phone turned.
+  void update(List<Target> t, int now, {int? taken, Offset slid = Offset.zero}) {
+    final at = taken ?? now, gap = (at - _taken) / 1000;
+    if (t.isEmpty && now - _seen < holdMs) {
+      _owed += slid;
+      return;
+    }
+    slid += _owed;
+    _owed = Offset.zero;
     // the shirt is remembered: one bad picture, or a moment when only the legs
     // show, must not turn somebody into somebody else
     if (now - _seen < holdMs + 250) {
       for (final n in t) {
-        final c = n.body.center;
+        final c = n.body.center - slid;
         Target? was;
         for (final o in _now) {
           if ((o.body.center - c).distance < n.shoulders * 1.2 && (was == null || (o.body.center - c).distance < (was.body.center - c).distance)) was = o;
+        }
+        if (was != null && gap > .02 && gap < .5) {
+          // from what both pictures show: an arm coming into view is not a step
+          final step = (n.anchor - slid - was.anchor) / gap;
+          final fresh = n.legsOnly == was.legsOnly && step.distance < n.shoulders * 14 ? step : Offset.zero;
+          n.speed = was.speed * .5 + fresh * .5;
         }
         final a = was?.shirt, b = n.shirt;
         if (a != null) n.shirt = b == null ? a : [for (var i = 0; i < 3; i++) a[i] * .7 + b[i] * .3];
       }
     }
     _now = t;
+    _taken = at;
     if (t.isNotEmpty) _seen = now;
   }
 

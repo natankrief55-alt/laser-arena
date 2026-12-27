@@ -57,7 +57,7 @@ jobs:
           D=android/app/src/main/kotlin/com/laserarena/laser_arena
           mkdir -p $D
           rm -f $D/MainActivity.java android/app/src/main/java/com/laserarena/laser_arena/MainActivity.java
-          cp ci/android/CrashApp.kt ci/android/MainActivity.kt ci/android/Focus.kt $D/
+          cp ci/android/CrashApp.kt ci/android/MainActivity.kt ci/android/Focus.kt ci/android/Eye.kt $D/
           cp -r ci/android/res/. android/app/src/main/res/  # launcher icon
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#android:name="${applicationName}"#android:name=".CrashApp"#' $M
@@ -73,6 +73,8 @@ jobs:
           F=android/app/build.gradle.kts
           if [ -f $F ]; then
             grep -q 'isMinifyEnabled' $F || sed -i 's#signingConfig = signingConfigs.getByName("debug")#signingConfig = signingConfigs.getByName("debug")\n            isMinifyEnabled = false\n            isShrinkResources = false#' $F
+            # Eye.kt: the same versions as the camera and pose kits of Flutter
+            grep -q 'camera-lifecycle' $F || printf '\ndependencies {\n    implementation("androidx.camera:camera-core:1.6.2")\n    implementation("androidx.camera:camera-lifecycle:1.6.2")\n    implementation("com.google.mlkit:pose-detection:18.0.0-beta5")\n    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")\n}\n' >> $F
             grep -n -A3 'buildTypes' $F
           fi
 

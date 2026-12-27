@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show Size;
+import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -88,7 +88,16 @@ class Motion extends ChangeNotifier {
   }
 
   /// The room as the camera sees it right now.
-  WorldView view(Size size, {double zoom = 1}) => attitude.view(size, nowUs: _watch.elapsedMicroseconds, zoom: zoom);
+  WorldView view(Size size, {double zoom = 1, int agoMs = 50}) => attitude.view(size, nowUs: _watch.elapsedMicroseconds, zoom: zoom, delayMs: agoMs);
+
+  /// How far, in picture pixels, what was in the middle of a picture taken
+  /// [fromMs] ago had moved by [toMs] ago, because the phone turned.
+  Offset slide(Size picture, int fromMs, int toMs, {double zoom = 1}) {
+    if (!attitude.ready || steered || fromMs > 550 || picture.isEmpty) return Offset.zero;
+    final was = view(picture, zoom: zoom, agoMs: fromMs), is_ = view(picture, zoom: zoom, agoMs: toMs);
+    final at = is_.project(was.yaw, was.elev);
+    return at == null ? Offset.zero : at - picture.center(Offset.zero);
+  }
 
   void _updateHeading() {
     final m = _mag;

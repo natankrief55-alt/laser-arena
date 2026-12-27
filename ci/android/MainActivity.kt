@@ -10,8 +10,11 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var eye: Eye? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        eye = Eye(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "laser_arena/focus").setMethodCallHandler { call, result ->
             when (call.method) {
                 "granted" -> result.success(Focus.granted(this))
@@ -40,6 +43,11 @@ class MainActivity : FlutterActivity() {
         val f = c.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first()
         Math.toDegrees(2 * Math.atan(size.width / 2.0 / f))
     } catch (e: Exception) { null }
+
+    override fun onDestroy() {
+        eye?.stop()
+        super.onDestroy()
+    }
 
     override fun onStart() {
         super.onStart()
