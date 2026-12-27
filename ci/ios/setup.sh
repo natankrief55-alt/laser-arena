@@ -37,3 +37,6 @@ for f in assets/music/*.ogg; do
   ffmpeg -loglevel error -y -i "$f" -vn -c:a aac -b:a 160k "${f%.ogg}.m4a" && rm "$f"
 done
 ls assets/music
+
+# ML Kit registers its classes and model by itself; without these the linker drops them
+printf '\nOTHER_LDFLAGS = $(inherited) -ObjC -all_load\n' >> ios/Flutter/Release.xcconfig

@@ -37,14 +37,7 @@ jobs:
         run: flutter build ios --release --no-codesign --build-number=$((44 + ${{ github.run_number }}))
 
       - name: Pack the IPA
-        run: |
-          APP=build/ios/iphoneos/Runner.app
-          plutil -p $APP/Info.plist | grep -E 'Usage|MinimumOS|BundleIdentifier|GAD|Orientation|BundleVersion|Landscape'
-          lipo -archs $APP/Runner
-          mkdir -p out/Payload
-          cp -R $APP out/Payload/
-          (cd out && zip -qry ../laser-live.ipa Payload)
-          ls -lh laser-live.ipa
+        run: bash ci/ios/pack.sh
 
       # A pre-release with a tag of its own: "latest" stays the Android version
       - name: Publish
