@@ -4,13 +4,20 @@ import 'package:audioplayers/audioplayers.dart';
 
 import 'settings.dart';
 
+/// Every sound in the game comes from one of these. By itself a player asks the
+/// phone where it is in the sound at every frame. Short sounds never report
+/// their end, so it went on for good, and a sound started again before it was
+/// stopped added one more asker: after a few minutes of shooting there were so
+/// many that the game choked.
+AudioPlayer newPlayer() => AudioPlayer()..positionUpdater = null;
+
 /// Round-robin sound player so rapid fire can overlap.
 /// Gunshots are real recordings; each weapon has two takes for variety.
 class Sfx {
   static final Sfx instance = Sfx._();
   Sfx._();
 
-  final List<AudioPlayer> _players = List.generate(12, (_) => AudioPlayer());
+  final List<AudioPlayer> _players = List.generate(12, (_) => newPlayer());
   final _rng = math.Random();
   int _next = 0;
   bool _ready = false;
@@ -40,7 +47,7 @@ class Sfx {
       final pool = <AudioPlayer>[];
       for (var i = 0; i < 8; i++) {
         try {
-          final p = AudioPlayer();
+          final p = newPlayer();
           await p.setPlayerMode(PlayerMode.lowLatency);
           await p.setReleaseMode(ReleaseMode.stop);
           await p.setSource(AssetSource('sfx/$g${i % 4 == 0 ? '' : i % 4 + 1}.wav'));
@@ -51,7 +58,7 @@ class Sfx {
     }
     for (final n in _timed) {
       try {
-        final p = AudioPlayer();
+        final p = newPlayer();
         await p.setPlayerMode(PlayerMode.lowLatency);
         await p.setReleaseMode(ReleaseMode.stop);
         await p.setSource(AssetSource('sfx/$n.wav'));
@@ -116,7 +123,7 @@ class LoopSound {
     try {
       var p = _p;
       if (p == null) {
-        p = _p = AudioPlayer();
+        p = _p = newPlayer();
         await p.setPlayerMode(PlayerMode.lowLatency);
         await p.setReleaseMode(ReleaseMode.loop);
         await p.setSource(AssetSource('sfx/$name.wav'));

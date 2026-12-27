@@ -50,6 +50,39 @@ class ShotPainter extends CustomPainter {
     c.drawPath(path, p);
   }
 
+  /// A band of light with soft edges, as if blurred by [s], but made of a few
+  /// triangles: a real blur for every shot is far too much for the phone.
+  static final _rows = [for (var i = 0; i <= 14; i++) i / 7 - 1.0];
+
+  static double _erf(double x) {
+    final t = 1 / (1 + .47047 * x.abs()), y = 1 - (.3480242 * t - .0958798 * t * t + .7478556 * t * t * t) * math.exp(-x * x);
+    return x < 0 ? -y : y;
+  }
+
+  void _soft(Canvas canvas, Offset a, Offset b, double wa, double wb, double s, Color c, BlendMode mode) {
+    final d = b - a, len = d.distance;
+    if (len < 1) return;
+    final n = Offset(-d.dy / len, d.dx / len), rows = _rows.length;
+    final at = <Offset>[], colours = <Color>[], order = <int>[];
+    for (final (k, bright) in const [(0.0, 0.0), (.12, .34), (.35, 1.0), (1.0, 1.0)]) {
+      final w = wa + (wb - wa) * k, half = w / 2 + 2.4 * s, mid = a + d * k, q = 1 / (1.41421 * s);
+      for (final r in _rows) {
+        final x = r * half, v = .5 * (_erf((x + w / 2) * q) - _erf((x - w / 2) * q));
+        at.add(mid + n * x);
+        colours.add(c.withValues(alpha: r.abs() == 1 ? 0 : (c.a * v * bright).clamp(0.0, 1.0)));
+      }
+    }
+    for (var j = 0; j < 3; j++) {
+      for (var i = 0; i < rows - 1; i++) {
+        final p = j * rows + i;
+        order.addAll([p, p + 1, p + rows, p + 1, p + rows + 1, p + rows]);
+      }
+    }
+    final mesh = ui.Vertices(ui.VertexMode.triangles, at, colors: colours, indices: order);
+    canvas.drawVertices(mesh, BlendMode.dst, Paint()..blendMode = mode);
+    mesh.dispose();
+  }
+
   /// What a rare gun adds to the beam: embers that rise from it, lightning
   /// that wraps it, or a dark core that swallows its light.
   void _rare(Canvas canvas, Beam b, double t, double fade) {
@@ -118,11 +151,7 @@ class ShotPainter extends CustomPainter {
     final near = 4.2 * b.width, far = 1.5 * b.width;
     final wa = b.incoming ? far : near, we = b.incoming ? near : far;
     void layer(double wide, double blur, Color colour, double alpha, BlendMode mode) {
-      final p = Paint()
-        ..blendMode = mode
-        ..shader = ui.Gradient.linear(a, e, [colour.withValues(alpha: 0), colour.withValues(alpha: alpha * fade), colour.withValues(alpha: alpha * fade)], [0, .35, 1]);
-      if (blur > 0) p.maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
-      _taper(canvas, a, e, wa * wide, we * wide, p);
+      _soft(canvas, a, e, wa * wide, we * wide, blur, colour.withValues(alpha: alpha * fade), mode);
     }
 
     layer(4.5, 9, b.color, .55, BlendMode.plus); // the air around it
@@ -173,8 +202,7 @@ class ShotPainter extends CustomPainter {
             Paint()
               ..style = PaintingStyle.stroke
               ..strokeWidth = 5 * (1 - t) + 1
-              ..color = orange.withValues(alpha: 0.85 * (1 - t))
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5));
+              ..color = orange.withValues(alpha: 0.7 * (1 - t)));
         canvas.drawCircle(p, 6 + 30 * t,
             Paint()
               ..style = PaintingStyle.stroke
@@ -193,10 +221,8 @@ class ShotPainter extends CustomPainter {
                 ..color = const Color(0xFFFFD27A).withValues(alpha: 1 - t));
         }
       } else {
-        canvas.drawCircle(p, 4 + 14 * t,
-            Paint()
-              ..color = im.color.withValues(alpha: 0.5 * (1 - t))
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+        final r = 10 + 15 * t, c = im.color.withValues(alpha: .5 * (1 - t));
+        canvas.drawCircle(p, r, Paint()..shader = ui.Gradient.radial(p, r, [c, c, im.color.withValues(alpha: 0)], [0, .35, 1]));
         for (var i = 0; i < 5; i++) {
           final a = rng.nextDouble() * math.pi * 2;
           final q = p + Offset(math.cos(a), math.sin(a)) * (6 + 22 * t);

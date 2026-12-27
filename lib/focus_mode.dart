@@ -31,6 +31,14 @@ class FocusMode {
     } catch (_) {}
   }
 
+  /// Lets go of camera pictures the game is done with. Android keeps every one
+  /// of them until it next collects garbage, which in a calm game may be never.
+  static Future<void> tidy() async {
+    try {
+      await _ch.invokeMethod('tidy');
+    } catch (_) {}
+  }
+
   /// Battery saver: the screen draws 60 times a second and not 120.
   static Future<void> frameRate(bool save) async {
     try {

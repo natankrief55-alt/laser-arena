@@ -228,11 +228,24 @@ tr:hover td{background:#ffffff05}
       <div class="card">
         <div class="switch"><input type="checkbox" id="a-on"><b>פרסומות פעילות</b></div>
         <div class="row">
-          <div><label>פרסומת מסך מלא כל X משחקים</label><input type="number" id="a-every"></div>
-          <div><label>מטבעות על צפייה בפרסומת (Rewarded)</label><input type="number" id="a-rew"></div>
+          <div><label>תקרת צפיות ליום לשחקן, בכל המקומות יחד (0 = בלי)</label><input type="number" min="0" id="a-perDay"></div>
+          <div><label>פרסומת בין משחקים: כל כמה משחקים (0 = אף פעם)</label><input type="number" min="0" id="a-every"></div>
+          <div><label>דקות לפחות בין פרסומת לפרסומת</label><input type="number" min="0" id="a-gap"></div>
+          <div><label>תיבת אספקה בחינם: כל כמה שעות</label><input type="number" min="1" id="a-chest"></div>
         </div>
-        <p class="note" style="margin-top:14px">ההגדרות נשמרות ונקראות באפליקציה. כדי שפרסומות יופיעו בפועל צריך חשבון AdMob ומזהה אפליקציה. ברגע שיהיה, מחברים אותו לאפליקציה והמתגים כאן שולטים בהכול.</p>
+        <h2 style="margin-top:18px">פרסומות עם פרס</h2>
+        <div style="overflow-x:auto"><table id="a-table"></table></div>
+        <h2 style="margin-top:18px">מזהים מ-AdMob</h2>
+        <p class="muted">ריק = פרסומות ניסיון של גוגל, שלא משלמות. המזהים נראים כך: ca-app-pub-1234/5678</p>
+        <div class="row">
+          <div><label>אנדרואיד: פרסומת עם פרס (Rewarded)</label><input id="a-android-rewarded" dir="ltr"></div>
+          <div><label>אנדרואיד: בין משחקים (Interstitial)</label><input id="a-android-interstitial" dir="ltr"></div></div>
+        <div class="row">
+          <div><label>אייפון: פרסומת עם פרס</label><input id="a-ios-rewarded" dir="ltr"></div>
+          <div><label>אייפון: בין משחקים</label><input id="a-ios-interstitial" dir="ltr"></div></div>
+        <p class="note" style="margin-top:14px">פרסומת אף פעם לא מופיעה באמצע משחק. פרסומת בין משחקים לא מופיעה ב-3 המשחקים הראשונים של שחקן, ולא אצל מי שקנה פרימיום. בפעם הראשונה עם חשבון אמיתי צריך גם גרסה חדשה עם מזהה האפליקציה.</p>
       </div>
+      <div class="card" style="margin-top:14px"><h2>צפיות ב-7 הימים האחרונים</h2><table id="a-stats"></table></div>
     </section>
 
     <!-- messages -->
@@ -355,7 +368,7 @@ const DEF = {
   seasons: { active: 1, on: true },
   operations: { on: true, first: 2, star: 1, boss: 12, again: 1 },
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
-  ads: { enabled: false, interstitialEvery: 3, rewardedCoins: 50 },
+  ads: { enabled: false, interstitialEvery: 3, perDay: 15, gapMinutes: 3, chestHours: 4, spots: { revive: { on: true, daily: 5, reward: 50 }, aid: { on: true, daily: 3, reward: 20 }, twice: { on: true, daily: 5, reward: 60 }, spin: { on: true, daily: 2 }, chest: { on: true, daily: 3 }, smoke: { on: true, daily: 1 }, shield: { on: true, daily: 3 }, boost: { on: true, daily: 3, reward: 150 } }, android: {}, ios: {} },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
   event: { on: true, title: 'SNIPER DUEL', weapon: 3 },
 };
@@ -365,7 +378,7 @@ async function loadAll() {
   config = merge(DEF, (await db.ref('config').get()).val() || {});
   if (!Array.isArray(config.store.packs)) config.store.packs = Object.values(config.store.packs || {});
   fillForms();
-  loadStats();
+  loadStats(); loadAdStats().catch(() => {});
 }
 
 function fillForms() {
@@ -383,7 +396,7 @@ function fillForms() {
   econNote();
   fillSeason();
   fillOps();
-  const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-rew').value = a.rewardedCoins;
+  fillAds();
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
 }
@@ -504,7 +517,26 @@ async function save(path, val, label) {
 }
 $('save-store').onclick = () => save('store', { packs: config.store.packs, grenadesPrice: num('s-gren'), laserPrice: num('s-laser'), welcomeCoins: num('s-welcome'), spinsPerDay: num('s-spins'), saleDiscount: Math.min(0.9, num('s-sale') / 100) });
 $('save-rewards').onclick = () => save('rewards', { kill: num('r-kill'), hit: num('r-hit'), win: num('r-win'), play: num('r-play'), ...Object.fromEntries(XP.map((k) => [k, num('r-' + k)])) });
-$('save-ads').onclick = () => save('ads', { enabled: $('a-on').checked, interstitialEvery: num('a-every'), rewardedCoins: num('a-rew') });
+// ads: config/ads = { enabled, interstitialEvery, perDay, gapMinutes, chestHours, spots: { place: { on, daily, reward } }, android/ios: { rewarded, interstitial } }
+const SPOTS = { revive: ['אימון: לחזור לקרב אחרי שנפלת', '% חיים'], aid: ['אחרי הפסד: רימון ומטבעות', 'מטבעות'], twice: ['מסך תוצאות: הכפלת הפרס', 'מטבעות לכל היותר'], spin: ['גלגל יומי: סיבוב נוסף', ''], chest: ['תיבת אספקה: לפתוח עכשיו', ''], smoke: ['חנות: רימון עשן', ''], shield: ['לפני משחק: מגן', ''], boost: ['פס עונה: תוספת XP', 'XP'] };
+const UNITS = ['android-rewarded', 'android-interstitial', 'ios-rewarded', 'ios-interstitial'];
+function fillAds() {
+  const a = config.ads; $('a-on').checked = !!a.enabled; $('a-every').value = a.interstitialEvery; $('a-perDay').value = a.perDay; $('a-gap').value = a.gapMinutes; $('a-chest').value = a.chestHours;
+  const spot = (k) => ({ ...DEF.ads.spots[k], ...((a.spots || {})[k] || {}) });
+  $('a-table').innerHTML = '<tr><th>מקום</th><th>פעיל</th><th>פעמים ביום לשחקן</th><th>הפרס</th></tr>' + Object.entries(SPOTS).map(([k, [name, what]]) => `<tr><td>${name}</td><td><input type="checkbox" id="a-${k}-on"${spot(k).on !== false ? ' checked' : ''}></td><td><input type="number" min="0" id="a-${k}-daily" value="${spot(k).daily}"></td><td>${what ? `<div style="display:flex;gap:8px;align-items:center"><input type="number" min="0" id="a-${k}-reward" value="${spot(k).reward}"><span class="muted" style="white-space:nowrap">${what}</span></div>` : ''}</td></tr>`).join('');
+  for (const u of UNITS) { const [p, k] = u.split('-'); $('a-' + u).value = (a[p] || {})[k] || ''; }
+}
+$('save-ads').onclick = async () => {
+  const a = { enabled: $('a-on').checked, interstitialEvery: num('a-every'), perDay: num('a-perDay'), gapMinutes: num('a-gap'), chestHours: Math.max(1, num('a-chest')), spots: {}, android: {}, ios: {} };
+  for (const k in SPOTS) { a.spots[k] = { on: $(`a-${k}-on`).checked, daily: Math.max(0, Math.round(num(`a-${k}-daily`))) }; if (SPOTS[k][1]) a.spots[k].reward = Math.max(0, Math.round(num(`a-${k}-reward`))); }
+  for (const u of UNITS) { const [p, k] = u.split('-'), v = $('a-' + u).value.trim(); if (v && !/^ca-app-pub-\d+\/\d+$/.test(v)) return toast('מזהה לא תקין: ' + v, true); a[p][k] = v; }
+  config.ads = a; await save('ads', a);
+};
+async function loadAdStats() {
+  const v = (await db.ref('stats/ads').limitToLast(7).get()).val() || {}, days = Object.keys(v).sort().reverse(), keys = [...Object.keys(SPOTS), 'between'];
+  $('a-stats').innerHTML = days.length ? '<tr><th>מקום</th>' + days.map((d) => `<th>${d.slice(8)}/${d.slice(5, 7)}</th>`).join('') + '</tr>' + keys.map((k) => `<tr><td>${k === 'between' ? 'בין משחקים' : SPOTS[k][0]}</td>${days.map((d) => `<td>${fmt(v[d][k] || 0)}</td>`).join('')}</tr>`).join('') : '<tr><td class="muted">עדיין אין צפיות. אחרי עדכון הכללים ב-Firebase הן ייספרו כאן.</td></tr>';
+}
+
 $('save-msg').onclick = async () => {
   await save('event', { on: $('e-on').checked, title: $('e-title').value, weapon: +$('e-w').value });
   await db.ref('config/app/announcement').set($('m-ann').value.trim());

@@ -24,6 +24,8 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "cameraFov" -> result.success(cameraFov())
+                // camera pictures handed to the game are let go only after a collection here
+                "tidy" -> { Thread { Runtime.getRuntime().gc() }.start(); result.success(null) }
                 else -> result.notImplemented()
             }
         }

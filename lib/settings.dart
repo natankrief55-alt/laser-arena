@@ -12,7 +12,7 @@ class Settings {
   static bool music = true; // menus and waiting room
   static bool ambience = true; // battle sounds during a game
   static double musicLevel = .6, ambienceLevel = .5;
-  static bool smallRoom = true; // SOLO at home: enemies close by
+  static bool soloCamera = true; // off: SOLO is played in a drawn place, to save the battery
   static double sfxLevel = 1; // shots and hits, under the main volume
   static double get effects => volume * sfxLevel;
   static bool lefty = false; // FIRE on the left
@@ -51,7 +51,7 @@ class Settings {
     ambience = p.getBool('ambience') ?? true;
     musicLevel = p.getDouble('musicLevel') ?? .6;
     ambienceLevel = p.getDouble('ambienceLevel') ?? .5;
-    smallRoom = p.getBool('smallRoom') ?? true;
+    soloCamera = p.getBool('soloCamera') ?? true;
     laser = p.getInt('laser') ?? 0;
     double d(String k, double or, double lo, double hi) => (p.getDouble(k) ?? or).clamp(lo, hi);
     sfxLevel = d('sfxLevel', 1, 0, 1);
@@ -81,7 +81,7 @@ class Settings {
     await p.setBool('ambience', ambience);
     await p.setDouble('musicLevel', musicLevel);
     await p.setDouble('ambienceLevel', ambienceLevel);
-    await p.setBool('smallRoom', smallRoom);
+    await p.setBool('soloCamera', soloCamera);
     await p.setInt('laser', laser);
     await p.setDouble('sfxLevel', sfxLevel);
     await p.setBool('lefty', lefty);

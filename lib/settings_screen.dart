@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ads.dart';
 import 'bgm.dart';
 import 'focus_mode.dart';
 import 'hud.dart';
@@ -32,6 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late SettingsPage _page = widget.start;
   late final _name = TextEditingController(text: widget.name);
   final _report = TextEditingController();
+  final _adChoice = Ads.privacyNeeded;
   late int _color = widget.color;
   String _sent = '';
   bool _sending = false;
@@ -290,6 +292,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 16),
         _head('privacy'),
         Text(t('privacy_d'), style: rubik(12.5, color: Colors.white70, w: FontWeight.w400).copyWith(height: 1.4)),
+        const SizedBox(height: 10),
+        if (Ads.on) Text(t('av_privacy_d'), style: rubik(12.5, color: Colors.white70, w: FontWeight.w400).copyWith(height: 1.4)),
+        FutureBuilder(
+          future: _adChoice,
+          builder: (_, s) => s.data != true
+              ? const SizedBox.shrink()
+              : Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: Ads.privacy, child: Text(t('av_choices')))),
+        ),
         const SizedBox(height: 16),
         _head('report'),
         TextField(

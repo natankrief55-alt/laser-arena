@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ad_view.dart';
+import 'ads.dart';
 import 'alive.dart';
 import 'game_screen.dart';
 import 'gear.dart';
@@ -61,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
     Bgm.instance.enter(this, Scene.menu);
     Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load()]).then((_) async {
       await Ops.load();
+      await Ads.load();
       await Season.load(); // gives rewards, so the wallet comes first
       if (mounted) setState(() {});
       final p = await SharedPreferences.getInstance();
@@ -160,7 +163,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(t('solo_training'), style: title(32 * Lang.k)),
               const SizedBox(height: 8),
-              const RoomPicker(),
+              const CameraPicker(),
               const SizedBox(height: 10),
               Expanded(
                 child: Row(children: [
@@ -221,7 +224,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_needName() || _blocked()) return;
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => GameScreen(playerName: _name, shirt: _color, startWeapon: Loadout.selected, soldiers: soldiers, trial: _trial)))
-        .then((_) => setState(() => _trial = null));
+        .then((_) {
+      if (_trial == null) {
+        Ads.gameOver();
+        Ads.between();
+      }
+      if (mounted) setState(() => _trial = null);
+    });
   }
 
   Future<void> _run(Future<MatchSession?> Function() f, String failMsg) async {
@@ -505,7 +514,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         const Spacer(),
-        Badge2(on: Wallet.canSpin, child: BarIcon(icon: Icons.card_giftcard, color: const Color(0xFFFFC83D), onTap: _spin)),
+        Badge2(on: Wallet.canSpin || Ads.chestReady, child: BarIcon(icon: Icons.card_giftcard, color: const Color(0xFFFFC83D), onTap: _spin)),
         const SizedBox(width: 6),
         CoinChip(onAdd: () => _go(3)),
         const SizedBox(width: 6),
@@ -607,7 +616,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _modes() {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(t('laser_tag'), style: title(34 * Lang.k)),
+      Row(children: [
+        Expanded(child: Text(t('laser_tag'), style: title(34 * Lang.k))),
+        const ShieldOffer(),
+      ]),
       const SizedBox(height: 8),
       Expanded(
         flex: 5,
@@ -1123,8 +1135,24 @@ class _SpinDialogState extends State<_SpinDialog> with SingleTickerProviderState
                 const SizedBox(height: 6),
                 Text(t('spins_day', [Wallet.spinsPerDay]), style: rubik(12, color: Colors.white60, w: FontWeight.w400)),
                 const Spacer(),
+                const ChestCard(),
+                const Spacer(),
                 const SizedBox(height: 10),
-                SlantButton(label: Wallet.canSpin ? t('spin') : t('come_back'), color: kGo, onTap: Wallet.canSpin && !_c.isAnimating ? _go : null),
+                ValueListenableBuilder(
+                  valueListenable: Ads.version,
+                  builder: (_, __, ___) => !Wallet.canSpin && !_c.isAnimating && Ads.offers(AdSpot.spin)
+                      ? AdButton(
+                          spot: AdSpot.spin,
+                          label: t('av_spin'),
+                          height: 46,
+                          fontSize: 22,
+                          onEarned: () async {
+                            await Wallet.addSpin();
+                            if (mounted) await _go();
+                          },
+                        )
+                      : SlantButton(label: Wallet.canSpin ? t('spin') : t('come_back'), color: kGo, onTap: Wallet.canSpin && !_c.isAnimating ? _go : null),
+                ),
               ]),
             ),
           ),
@@ -1245,23 +1273,23 @@ class _PointerPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Where SOLO is played: decides how far away the enemies stand.
-class RoomPicker extends StatefulWidget {
-  const RoomPicker({super.key});
+/// SOLO in the real room through the camera, or without it in another place.
+class CameraPicker extends StatefulWidget {
+  const CameraPicker({super.key});
 
   @override
-  State<RoomPicker> createState() => _RoomPickerState();
+  State<CameraPicker> createState() => _CameraPickerState();
 }
 
-class _RoomPickerState extends State<RoomPicker> {
+class _CameraPickerState extends State<CameraPicker> {
   @override
   Widget build(BuildContext context) => Row(children: [
-        for (final (small, key, icon) in [(true, 'small_room', Icons.weekend_outlined), (false, 'big_space', Icons.park_outlined)]) ...[
-          if (!small) const SizedBox(width: 14),
+        for (final (on, key, icon) in [(true, 'cam_on', Icons.photo_camera_outlined), (false, 'cam_off', Icons.battery_saver)]) ...[
+          if (!on) const SizedBox(width: 14),
           Expanded(
             child: Tap(
               onTap: () {
-                setState(() => Settings.smallRoom = small);
+                setState(() => Settings.soloCamera = on);
                 Settings.save();
               },
               child: AnimatedContainer(
@@ -1269,13 +1297,13 @@ class _RoomPickerState extends State<RoomPicker> {
                 height: 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: Settings.smallRoom == small ? const Color(0xFF4E7A3A) : const Color(0x22FFFFFF),
-                  border: Border.all(color: Settings.smallRoom == small ? Colors.white : const Color(0x44FFFFFF)),
+                  color: Settings.soloCamera == on ? const Color(0xFF4E7A3A) : const Color(0x22FFFFFF),
+                  border: Border.all(color: Settings.soloCamera == on ? Colors.white : const Color(0x44FFFFFF)),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(icon, color: Colors.white, size: 18),
                   const SizedBox(width: 8),
-                  Text(t(key), style: rubik(14, w: FontWeight.w700)),
+                  Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(t(key), style: rubik(14, w: FontWeight.w700)))),
                 ]),
               ),
             ),

@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ads.dart';
 import 'combat.dart';
 import 'gear.dart';
 import 'i18n.dart';
@@ -36,10 +37,6 @@ class RC {
   static int coinsPerHit = 2;
   static int coinsWin = 60;
   static int coinsPlay = 15;
-  // ads (the ad SDK reads these once it is added)
-  static bool adsEnabled = false;
-  static int interstitialEvery = 3;
-  static int rewardedCoins = 50;
   // messages
   static String announcement = '';
   static bool maintenance = false;
@@ -93,10 +90,7 @@ class RC {
     if (m['economy'] is Map) Economy.apply(m['economy'] as Map);
     if (m['operations'] is Map) Ops.apply(m['operations'] as Map);
     if (m['seasons'] is Map) Season.apply(m['seasons'] as Map);
-    final ad = m['ads'] is Map ? Map.from(m['ads'] as Map) : {};
-    adsEnabled = _v(ad, 'enabled', adsEnabled);
-    interstitialEvery = _v(ad, 'interstitialEvery', interstitialEvery);
-    rewardedCoins = _v(ad, 'rewardedCoins', rewardedCoins);
+    if (m['ads'] is Map) Ads.apply(m['ads'] as Map);
     final ms = m['app'] is Map ? Map.from(m['app'] as Map) : {};
     announcement = _v(ms, 'announcement', '');
     maintenance = _v(ms, 'maintenance', false);

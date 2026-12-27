@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'ad_view.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'progress.dart';
@@ -29,6 +30,7 @@ class VictoryScreen extends StatefulWidget {
   final String win; // how the winner celebrates
   final VoidCallback onRematch, onRoom;
   final VoidCallback? onStartNow;
+  final Future<void> Function()? beforeAd, afterAd;
   const VictoryScreen({
     super.key,
     required this.won,
@@ -46,6 +48,8 @@ class VictoryScreen extends StatefulWidget {
     required this.onRematch,
     required this.onRoom,
     this.onStartNow,
+    this.beforeAd,
+    this.afterAd,
   });
 
   @override
@@ -115,15 +119,16 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
           child: Opacity(
             opacity: panel,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              FittedBox(fit: BoxFit.scaleDown, child: Text(t(w.won ? 'victory' : 'defeat'), style: teko(72 * Lang.k, color: tint).copyWith(fontStyle: FontStyle.italic, height: .92))),
+              SizedBox(height: math.min(66 * Lang.k, size.height * .16), child: FittedBox(child: Text(t(w.won ? 'victory' : 'defeat'), style: teko(72 * Lang.k, color: tint).copyWith(fontStyle: FontStyle.italic, height: .92)))),
               Text(w.won ? t('your_arena') : (w.nemesis == null ? w.headline : t('took_down', [w.nemesis!])), textAlign: TextAlign.center, textDirection: Lang.direction, maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(14)),
               const SizedBox(height: 8),
-              if (mvp != null) _mvp(mvp),
+              if (mvp != null && size.height > 380) _mvp(mvp),
               const SizedBox(height: 5),
               Expanded(child: _table()),
               const SizedBox(height: 5),
               _rank(count),
               if (Season.on) Padding(padding: const EdgeInsets.only(top: 4), child: SeasonLine(won: (w.seasonWon * count).round(), all: w.seasonWon)),
+              if (!w.asked && age > 1.5) Directionality(textDirection: Lang.direction, child: ResultOffer(lost: false, coins: w.coins, xp: w.seasonWon, height: 34, margin: const EdgeInsets.only(top: 7), before: w.beforeAd, after: w.afterAd)),
               const SizedBox(height: 8),
               Directionality(textDirection: Lang.direction, child: _buttons()),
             ]),

@@ -61,14 +61,7 @@ class Prop {
     canvas.save();
     canvas.translate(p.foot.dx, p.foot.dy);
     canvas.rotate(p.angle);
-    if (person) {
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(0, -p.metre * .02), width: p.metre * .9, height: p.metre * .15),
-        Paint()
-          ..color = Color.fromRGBO(0, 0, 0, .4 * a)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, p.metre * .05),
-      );
-    }
+    if (person) footShadow(canvas, p.metre, .4 * a);
     if (flip) canvas.scale(-1, 1);
     final f = frame, src = person ? Rect.fromLTWH(f % civCols * civW, f ~/ civCols * civH, civW, civH) : const Rect.fromLTWH(0, 0, postW, postH);
     canvas.drawImageRect(img, src, p.rect, brush(a, .42));
@@ -121,14 +114,34 @@ class Prop {
   static const _green = Color(0xFF5BE37A);
 }
 
-/// Shared brush of the painters: room light and motion blur.
-Paint roomBrush(double alpha, double least, RoomLight? light, Offset smear) {
-  final p = Paint()
-    ..filterQuality = FilterQuality.medium
-    ..colorFilter = light?.filter(least)
-    ..color = Color.fromRGBO(255, 255, 255, alpha);
-  if (smear.distance > 1.2) {
-    p.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
-  }
-  return p;
+/// Shared brush of the painters: the light of the room.
+Paint roomBrush(double alpha, double least, RoomLight? light) => Paint()
+  ..filterQuality = FilterQuality.medium
+  ..colorFilter = light?.filter(least)
+  ..color = Color.fromRGBO(255, 255, 255, alpha);
+
+/// Motion blur when the phone turns. The whole room slides together, so one
+/// blur does for all that is drawn in it: a blur for each picture, as it once
+/// was, costs more than all the rest of the frame. [area] is where they are.
+void smeared(Canvas canvas, Size size, Offset smear, Rect? area, void Function() draw) {
+  final screen = (Offset.zero & size).inflate(30);
+  if (smear.distance < 2 || area == null || !area.overlaps(screen)) return draw();
+  canvas.saveLayer(
+    area.intersect(screen),
+    Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal),
+  );
+  draw();
+  canvas.restore();
+}
+
+/// The soft shadow under someone's feet, around the current origin.
+void footShadow(Canvas canvas, double metre, double strength) {
+  final r = metre * .56;
+  canvas.save();
+  canvas.translate(0, -metre * .02);
+  canvas.scale(1, .22);
+  canvas.drawCircle(Offset.zero, r, Paint()
+    ..shader = RadialGradient(colors: [Color.fromRGBO(0, 0, 0, strength), Color.fromRGBO(0, 0, 0, strength * .85), const Color(0x00000000)], stops: const [0, .5, 1])
+        .createShader(Rect.fromCircle(center: Offset.zero, radius: r)));
+  canvas.restore();
 }

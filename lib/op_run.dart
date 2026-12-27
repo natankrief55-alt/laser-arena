@@ -131,6 +131,13 @@ class OpRun {
     }
   }
 
+  /// A second chance: whom we guard is patched up, and the mission goes on.
+  void save(double part) {
+    lost = null;
+    final p = guarded;
+    if (p != null) p.hp = math.max(p.hp, part);
+  }
+
   /// The player hit one of ours. True when it cost something.
   bool friendly(Prop p) {
     if (over || _clear || p.hitFlash > .3) return false;

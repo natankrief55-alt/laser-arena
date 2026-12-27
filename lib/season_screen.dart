@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'ad_view.dart';
+import 'ads.dart';
 import 'gear.dart';
 import 'hud.dart';
 import 'i18n.dart';
@@ -337,6 +339,19 @@ class _SeasonScreenState extends State<SeasonScreen> {
           Container(height: 40, alignment: Alignment.center, decoration: BoxDecoration(border: Border.all(color: _gold)), child: FittedBox(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Text(t('premium_on'), style: title(16 * Lang.k, color: _gold)))))
         else
           SlantButton(label: t('get_premium'), color: const Color(0xFFB07A12), height: 40, fontSize: 18, onTap: Season.on ? _buy : null),
+        if (Season.on)
+          AdButton(
+            spot: AdSpot.boost,
+            label: t('av_boost', [Ads.rules[AdSpot.boost]!.reward]),
+            height: 36,
+            fontSize: 16,
+            margin: const EdgeInsets.only(top: 7),
+            onEarned: () async {
+              final n = Ads.rules[AdSpot.boost]!.reward;
+              Season.bonus(n);
+              if (mounted) await showReveal(context, [xpReward(n)]);
+            },
+          ),
       ]),
     );
   }

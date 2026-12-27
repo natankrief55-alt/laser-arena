@@ -106,7 +106,16 @@ class DroneDrill {
   int _ids = 0;
 
   bool get bossWave => orders == null ? wave > 0 && wave % 5 == 0 : orders!.boss && wave == orders!.waves.length;
-  static int countFor(int w) => math.min(12, 2 + (w * .8).floor());
+  static int countFor(int w) => math.min(18, 2 + (w * .8).floor());
+
+  /// Survival: many small fast ones at once.
+  bool get swarm => orders == null && wave % 5 == 3;
+
+  /// Survival: every enemy aims this much longer (an upgrade of the player).
+  double calm = 1;
+
+  /// Survival: between two waves.
+  bool get resting => orders == null && wave > 0 && _toSpawn == 0 && !_bossDue && !drones.any((d) => d.alive);
   static int togetherFor(int w) => math.min(4, 1 + w ~/ 3);
   static double damageFor(int w) => math.min(25.0, 6 + (w - 1) * .95);
 
@@ -120,15 +129,16 @@ class DroneDrill {
     if (_toSpawn == 0 && !_bossDue && alive == 0) {
       if (!over) _nextWaveIn -= dt;
       if (_nextWaveIn <= 0) {
-        if (wave > 0) hp = math.min(maxHp, hp + 45); // a breather between waves
+        if (wave > 0) hp = math.min(maxHp, hp + (orders == null ? 70 : 45)); // a breather between waves
         wave++;
         waveBanner = 2.6;
-        _toSpawn = orders == null ? countFor(wave) : orders!.waves[wave - 1];
+        _toSpawn = orders == null ? (countFor(wave) * (swarm ? 1.6 : 1)).round() : orders!.waves[wave - 1];
+        _called = false;
         _bossDue = bossWave;
         _spawnIn = 1.2;
         _nextWaveIn = 2.2;
       }
-    } else if ((_toSpawn > 0 || _bossDue) && alive < (orders?.together ?? togetherFor(wave))) {
+    } else if ((_toSpawn > 0 || _bossDue) && alive < (orders?.together ?? togetherFor(wave) + (swarm ? 2 : 0) + (wave >= 20 ? 1 : 0))) {
       _spawnIn -= dt;
       if (_spawnIn <= 0) {
         _spawn(view);
@@ -179,20 +189,20 @@ class DroneDrill {
       _toSpawn--;
     }
     final w = level;
-    final heavy = !boss && w >= 3 && _rng.nextDouble() < math.min(.6, .2 + w * .035);
+    final heavy = !boss && !swarm && w >= 3 && _rng.nextDouble() < math.min(.6, .2 + w * .035);
     // the first one is in front of you; later ones a little to the side of
     // where you look, never past [reach]
     var side = (_rng.nextDouble() * 2 - 1) * (_ids == 0 && wave == 1 ? 8 : 28);
     if (boss) side = 0;
     final off = (angleDiff(view.yaw, _front!) + side).clamp(-reach, reach);
-    final hpBase = 26 + w * 5.0;
+    final hpBase = (26 + (orders == null ? math.min(w, 12) * 5.0 + math.max(0, w - 12) * 3.0 : w * 5.0)) * (swarm ? .5 : 1);
     drones.add(Drone(
       id: _ids++,
       kind: boss ? DroneKind.boss : (heavy ? DroneKind.heavy : DroneKind.quad),
       hp: (hpBase * (boss ? 9 : (heavy ? 2.1 : 1))).round(),
-      damage: damageFor(w) * (heavy ? 1.25 : 1) * (orders?.hurt ?? 1) * mercy,
+      damage: (damageFor(w) + (orders == null && w > 21 ? math.min(15.0, (w - 21) * .5) : 0)) * (heavy ? 1.25 : swarm ? .6 : 1) * (orders?.hurt ?? 1) * mercy,
       fireEvery: math.max(1.5, 4.2 - w * .14) * (heavy ? 1.2 : 1),
-      chargeTime: math.max(.55, 1.25 - w * .03) * (boss ? 1.2 : 1),
+      chargeTime: math.max(.55, 1.25 - w * .03) * (boss ? 1.2 : 1) * calm,
       agility: math.min(2.4, .8 + w * .09) * (boss ? .5 : (heavy ? .75 : 1)),
       minDist: small ? (boss ? 3.6 : math.max(2.1, 3.2 - w * .08)) : (boss ? 6 : math.max(2.6, 5.5 - w * .15)),
       burst: boss ? 3 : 1,
@@ -295,7 +305,7 @@ class DroneDrill {
     d.hp -= damage;
     d.hitFlash = 1;
     d.stagger = 1;
-    if (d.kind == DroneKind.boss && orders != null && !_called && d.hp < d.maxHp / 2) {
+    if (d.kind == DroneKind.boss && !_called && d.hp < d.maxHp / 2) {
       _called = true; // half beaten, it calls for help
       _toSpawn += 2;
     }
@@ -429,30 +439,42 @@ class DronePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // ours stand on the floor, below the drones
-    for (final p in props) {
-      p.paint(canvas, pics, view, (a, least) => roomBrush(a, least, light, smear));
-    }
-    for (final p in props) {
-      p.mark(canvas, size, view, keep);
-    }
     final far = [...drill.drones]..sort((a, b) => b.dist.compareTo(a.dist));
+    final there = <(Drone, DronePlace, ui.Image)>[];
+    Rect? area;
+    void cover(Rect r) => area = area?.expandToInclude(r) ?? r;
+    // blurring something that fills the screen costs frames and is hardly seen
+    var near = false;
+    for (final p in props) {
+      final a = p.place(view)?.area;
+      if (a != null) cover(a);
+    }
     for (final d in far) {
-      final p = drill.placeOf(d, view);
+      final p = drill.placeOf(d, view), img = atlas[d.kind == DroneKind.quad ? 'quad' : 'heavy'];
       if (p == null) {
         if (d.alive) drawEdgeMarker(canvas, size, view, d.yaw, d.elev, keep);
         continue;
       }
-      final img = atlas[d.kind == DroneKind.quad ? 'quad' : 'heavy'];
       if (img == null) continue;
-      if (!d.alive) {
-        _wreck(canvas, d, p, img);
-        continue;
-      }
-      _body(canvas, d, p, img);
-      _marker(canvas, d, p);
+      there.add((d, p, img));
+      if (d.alive && p.width >= size.width * .24) near = true;
+      cover(Rect.fromCircle(center: p.center, radius: p.width * (d.alive ? .75 : 1.4)));
     }
-
+    smeared(canvas, size, near ? Offset.zero : smear, area, () {
+      // ours stand on the floor, below the drones
+      for (final p in props) {
+        p.paint(canvas, pics, view, (a, least) => roomBrush(a, least, light));
+      }
+      for (final (d, p, img) in there) {
+        d.alive ? _body(canvas, d, p, img) : _wreck(canvas, d, p, img);
+      }
+    });
+    for (final p in props) {
+      p.mark(canvas, size, view, keep);
+    }
+    for (final (d, p, _) in there) {
+      if (d.alive) _marker(canvas, d, p);
+    }
   }
 
   void _body(Canvas canvas, Drone d, DronePlace p, ui.Image img) {
@@ -467,10 +489,6 @@ class DronePainter extends CustomPainter {
       ..filterQuality = FilterQuality.medium
       ..colorFilter = light?.filter(.5)
       ..color = Color.fromRGBO(255, 255, 255, fade);
-    // blurring something that fills the screen costs frames and is hardly seen
-    if (smear.distance > 1.8 && p.width < view.size.width * .24) {
-      paint.imageFilter = ui.ImageFilter.blur(sigmaX: math.min(9, smear.dx.abs() * .4), sigmaY: math.min(9, smear.dy.abs() * .4), tileMode: TileMode.decal);
-    }
     canvas.drawImageRect(img, src, dst, paint);
     // one tint at a time: the boss fills much of the screen
     if (d.kind == DroneKind.boss && d.hitFlash <= .55) {

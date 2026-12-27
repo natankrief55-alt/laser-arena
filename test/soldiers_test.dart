@@ -36,10 +36,11 @@ Soldier until(SoldierDrill d, WorldView v, Act a) {
 
 void main() {
   test('every movement has pictures and points', () {
-    expect(soldierPoints.length, 72);
-    for (final a in ['aim', 'rise', 'fire', 'hit', 'die', 'side', 'front', 'peek', 'peekfire']) {
-      final (from, n) = soldierClips[a]!;
-      expect(from + n, lessThanOrEqualTo(72));
+    final n = soldierPoints.length;
+    expect(soldierCells.length, n);
+    for (final a in ['aim', 'rise', 'lift', 'fire', 'hit', 'die', 'fall', 'slump', 'left', 'leftstop', 'right', 'rightstop', 'nearleft', 'nearleftstop', 'nearright', 'nearrightstop', 'walk', 'throw', 'peek', 'peekfire']) {
+      final (from, k) = soldierClips[a]!;
+      expect(from + k, lessThanOrEqualTo(n));
     }
     expect(coverSolid.keys, containsAll(coverOrder));
   });
@@ -182,15 +183,15 @@ void main() {
     if (s.act == Act.hidden && d.placeOf(s, v) != null) expect(d.at(d.placeOf(s, v)!.toScreen(soldierPoints[f].$2, flip), v).s, isNull);
   });
 
-  testWidgets('the room choice is remembered', (tester) async {
+  testWidgets('the camera choice is remembered', (tester) async {
     SharedPreferences.setMockInitialValues({'mix': 2});
-    Settings.smallRoom = true;
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox(width: 560, child: RoomPicker()))));
-    await tester.tap(find.byIcon(Icons.park_outlined));
+    Settings.soloCamera = true;
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SizedBox(width: 560, child: CameraPicker()))));
+    await tester.tap(find.byIcon(Icons.battery_saver));
     await tester.pumpAndSettle();
-    expect(Settings.smallRoom, isFalse);
+    expect(Settings.soloCamera, isFalse);
     await Settings.load();
-    expect(Settings.smallRoom, isFalse);
+    expect(Settings.soloCamera, isFalse);
   });
 
   test('the hint points to a soldier out of view', () {

@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'ad_view.dart';
+import 'ads.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
@@ -55,6 +57,8 @@ class _OperationsScreenState extends State<OperationsScreen> with SingleTickerPr
         _chapter = _op.chapter;
       });
       now = next;
+      Ads.gameOver();
+      if (now == null) await Ads.between();
       // the last match lets go of the camera first
       if (now != null) await Future.delayed(const Duration(milliseconds: 550));
     }
@@ -267,6 +271,7 @@ class _OperationsScreenState extends State<OperationsScreen> with SingleTickerPr
           child: Stack(fit: StackFit.expand, children: [
             Image.asset('assets/ops/job_${o.job.name}.webp', fit: BoxFit.cover, alignment: const Alignment(0, -.3), errorBuilder: (_, __, ___) => const ColoredBox(color: kPanelHi)),
             const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0xE6000000)], stops: [.35, 1]))),
+            if (open) const PositionedDirectional(top: 6, end: 6, child: ShieldOffer(height: 28)),
             Positioned(
               left: 10,
               right: 10,

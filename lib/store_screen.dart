@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'ad_view.dart';
+import 'ads.dart';
 import 'gear.dart';
 import 'hud.dart';
 import 'i18n.dart';
@@ -208,7 +210,8 @@ class _StoreTabState extends State<StoreTab> {
         ]),
       ),
       const SizedBox(height: 10),
-      Tap(
+      Row(children: [
+      Expanded(child: Tap(
         onTap: widget.onSpin,
         child: Container(
           height: 54,
@@ -217,13 +220,28 @@ class _StoreTabState extends State<StoreTab> {
           child: Row(children: [
             const Icon(Icons.casino_outlined, color: kMint, size: 28),
             const SizedBox(width: 10),
-            Text(t('daily_spin'), style: title(22 * Lang.k)),
+            Flexible(flex: 3, child: FittedBox(fit: BoxFit.scaleDown, child: Text(t('daily_spin'), style: title(22 * Lang.k)))),
             const SizedBox(width: 10),
-            Expanded(child: Text(Wallet.canSpin ? t('spin_waiting') : t('tomorrow'), maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(12, color: Colors.white60, w: FontWeight.w400))),
+            Expanded(flex: 2, child: Text(Wallet.canSpin ? t('spin_waiting') : t('tomorrow'), maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(12, color: Colors.white60, w: FontWeight.w400))),
             Tag(t('free'), color: kGo),
           ]),
         ),
+      )),
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 235),
+        child: AdButton(
+          spot: AdSpot.smoke,
+          label: t('av_smoke'),
+          height: 54,
+          margin: const EdgeInsetsDirectional.only(start: 10).resolve(Lang.direction),
+          picture: Image.asset(Gear.smoke.image, fit: BoxFit.contain),
+          onEarned: () async {
+            await Wallet.buyGear({Gear.smoke: 1}, 0);
+            if (mounted) await showReveal(context, [Reward.gear(Gear.smoke, 1)]);
+          },
+        ),
       ),
+      ]),
     ]);
   }
 

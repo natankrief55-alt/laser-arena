@@ -14,6 +14,7 @@ import 'signature.dart';
 import 'store.dart';
 import 'wallet.dart';
 import 'ui.dart';
+import 'who.dart';
 import 'weapons.dart';
 
 /// Waiting room: code, players, teams and rules. Moves everyone into the
@@ -69,9 +70,10 @@ class _RoomScreenState extends State<RoomScreen> {
   Widget build(BuildContext context) {
     final ids = s.players.keys.toList()..sort((a, b) => a == s.hostId ? -1 : (b == s.hostId ? 1 : a.compareTo(b)));
     final me = s.me;
-    final canStart = ids.length >= 2;
+    final canStart = ids.length >= 2 && !s.waiting;
     final w = weapons[s.weaponIndex.clamp(0, weapons.length - 1)];
     final pad = MediaQuery.of(context).padding;
+    final clash = Who.clashes([for (final p in s.players.values) if (p.online) (color: p.color, team: p.team)], teams: s.teams);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -138,7 +140,10 @@ class _RoomScreenState extends State<RoomScreen> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text('${s.mode == GameMode.hits ? t('hits_mode') : t('hp_mode')}  ·  ${t('target', [s.target])}  ·  ${w.code}${s.grenades ? '  ·  ${t('grenades')}' : ''}', style: title(16 * Lang.k, color: Colors.white)),
-                    Text(t('wear'), style: rubik(11, color: Colors.white54, w: FontWeight.w400)),
+                    if (clash.isEmpty)
+                      Text(t('wear'), style: rubik(11, color: Colors.white54, w: FontWeight.w400))
+                    else
+                      Text(t('same_shirt', [clash.map((c) => shirtColors[c].name).join(', ')]), maxLines: 2, style: rubik(12, color: const Color(0xFFFFD34D), w: FontWeight.w700)),
                   ]),
                 ),
                 SizedBox(
@@ -206,7 +211,10 @@ class _RoomScreenState extends State<RoomScreen> {
     final cols = _teamColors[team]!;
     return Column(children: [
       Expanded(
-        child: CardFrame(p.frame, child: GlossCard(
+        child: Tap(
+          // the shirt really worn, changed on the spot
+          onTap: isMe ? () => s.setColor((p.color + 1) % shirtColors.length) : null,
+          child: CardFrame(p.frame, child: GlossCard(
           colors: cols,
           selected: isMe,
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
@@ -221,10 +229,11 @@ class _RoomScreenState extends State<RoomScreen> {
               Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: shirtColors[p.color].color, border: Border.all(color: Colors.white70))),
               const SizedBox(width: 4),
               Text(shirtColors[p.color].name, style: rubik(10, color: Colors.white70, w: FontWeight.w400)),
+              if (isMe) const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Icon(Icons.sync, size: 12, color: Colors.white70)),
             ]),
             Expanded(child: Center(child: Image.asset(p.rare(s.weaponIndex)?.at(1).thumb ?? w.thumb, fit: BoxFit.contain))),
           ]),
-        )),
+        ))),
       ),
       const SizedBox(height: 5),
       Text(

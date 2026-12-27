@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -110,6 +111,14 @@ class Wallet {
     await addCoins(n);
   }
 
+  /// How much of [n] fits under this week's and this season's free limits.
+  static int room(int n) {
+    _turnWeek();
+    if (Economy.weekly > 0) n = math.min(n, Economy.weekly - _weekGot);
+    if (Economy.season > 0) n = math.min(n, Economy.season - _seasonGot);
+    return math.max(0, n);
+  }
+
   /// Things of worth [n] that were given for free: they come off what this
   /// season still pays in coins, so the two together stay under its limit.
   static void countWorth(int n) {
@@ -184,6 +193,13 @@ class Wallet {
   }
 
   static bool get canSpin => _spinDay != _today || spinsToday < spinsPerDay;
+
+  /// One more turn of the wheel today, for an ad.
+  static Future<void> addSpin() async {
+    if (canSpin) return;
+    spinsToday = spinsPerDay - 1;
+    await _save();
+  }
 
   static Future<void> useSpin() async {
     if (_spinDay != _today) {

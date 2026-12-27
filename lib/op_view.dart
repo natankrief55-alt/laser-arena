@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'drones.dart' show LookHint;
+import 'ad_view.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'op_run.dart';
@@ -238,6 +239,7 @@ class _OpResultsState extends State<OpResults> with SingleTickerProviderStateMix
                 if (Season.on) Expanded(flex: 2, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: SeasonLine(won: w.seasonWon))),
               ]),
             ),
+            ResultOffer(lost: !won, coins: w.coins, xp: w.seasonWon, margin: const EdgeInsets.only(top: 8)),
             const SizedBox(height: 12),
             Row(children: [
               Expanded(child: SlantButton(label: t('op_map'), color: kPanelHi, height: 44, onTap: w.onMap)),

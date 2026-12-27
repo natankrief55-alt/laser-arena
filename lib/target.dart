@@ -158,6 +158,19 @@ class TargetTrack {
 
   void update(List<Target> t, int now) {
     if (t.isEmpty && now - _seen < holdMs) return;
+    // the shirt is remembered: one bad picture, or a moment when only the legs
+    // show, must not turn somebody into somebody else
+    if (now - _seen < holdMs + 250) {
+      for (final n in t) {
+        final c = n.body.center;
+        Target? was;
+        for (final o in _now) {
+          if ((o.body.center - c).distance < n.shoulders * 1.2 && (was == null || (o.body.center - c).distance < (was.body.center - c).distance)) was = o;
+        }
+        final a = was?.shirt, b = n.shirt;
+        if (a != null) n.shirt = b == null ? a : [for (var i = 0; i < 3; i++) a[i] * .7 + b[i] * .3];
+      }
+    }
     _now = t;
     if (t.isNotEmpty) _seen = now;
   }

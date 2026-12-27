@@ -4,6 +4,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/widgets.dart';
 
 import 'settings.dart';
+import 'sfx.dart';
 
 /// What plays in the background: a theme in the menus, a tenser one in the
 /// waiting room, a distant battle
@@ -100,7 +101,7 @@ class Bgm with WidgetsBindingObserver {
       if (w != null) await _player?.setVolume(w.level * Settings.volume);
       return;
     }
-    final old = _playing, p = _player ??= AudioPlayer();
+    final old = _playing, p = _player ??= newPlayer();
     if (old != null) {
       // short fade, skipped when the app is leaving the screen
       for (var i = 4; i > 0 && !_background; i--) {

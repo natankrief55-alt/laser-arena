@@ -79,6 +79,7 @@ class PlayerState {
   final double? lat, lng, acc;
   final int locTs;
   final bool again; // wants a rematch
+  final bool busy; // watching an ad: the next match waits
   final int shots, landed, heads; // written by the player when the match ends
 
   PlayerState({
@@ -99,6 +100,7 @@ class PlayerState {
     this.acc,
     this.locTs = 0,
     this.again = false,
+    this.busy = false,
     this.shots = 0,
     this.landed = 0,
     this.heads = 0,
@@ -122,6 +124,7 @@ class PlayerState {
         team: m['team'] == 'B' ? 'B' : 'A',
         hp: ((m['hp'] ?? Combat.hp) as num).toDouble(),
         again: m['again'] == true,
+        busy: m['busy'] == true,
         shield: ((m['shield'] ?? 0) as num).toDouble(),
         worn: '${m['worn'] ?? ''}'.split(',').where((x) => x.isNotEmpty).toList(),
         frame: '${m['frame'] ?? ''}',
@@ -301,6 +304,7 @@ class MatchSession extends ChangeNotifier {
     });
   }
 
+  Future<void> setColor(int c) => room.child('players/$myId/color').set(c);
   Future<void> setTeam(String team) => room.child('players/$myId/team').set(team);
   Future<void> setRules({GameMode? mode, int? target, bool? teams, int? weapon, bool? grenades}) => room.update({
         if (weapon != null) 'weapon': weapon,
@@ -329,8 +333,12 @@ class MatchSession extends ChangeNotifier {
   /// My own numbers, for the results screen.
   Future<void> finish({required int shots, required int landed, required int heads}) => meRef.update({'shots': shots, 'landed': landed, 'heads': heads});
 
+  /// Somebody else is watching an ad right now; nothing starts over it.
+  bool get waiting => players.values.any((p) => p.online && p.busy && p.id != myId);
+  Future<void> setBusy(bool on) => meRef.child('busy').set(on ? true : null).catchError((_) {});
+
   Future<void> start() async {
-    if (_starting) return;
+    if (_starting || waiting) return;
     _starting = true;
     try {
       await _start();
