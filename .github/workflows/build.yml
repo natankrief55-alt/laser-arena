@@ -62,6 +62,8 @@ jobs:
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#android:name="${applicationName}"#android:name=".CrashApp"#' $M
           grep -q ACCESS_NOTIFICATION_POLICY $M || sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <application\n        android:appCategory="game"#' $M
+          # the camera kit asks for microphone and files; the game never uses them
+          grep -q "xmlns:tools" $M || sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>#' $M
           # AdMob: this file holds Google's public sample app until there is a real account
           grep -q gms.ads.APPLICATION_ID $M || sed -i "s#</application>#<meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"$(cat ci/android/admob_app_id.txt)\"/>\n    </application>#" $M
           # crash reports and statistics stay off until the game itself turns them on (Insights)

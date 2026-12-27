@@ -7,3 +7,7 @@ build/
 *.iml
 .DS_Store
 pubspec.lock
+
+# signing keys never go to GitHub (ci/debug.keystore is the public test key)
+*.jks
+key.properties

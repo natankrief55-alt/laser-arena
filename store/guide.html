@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser Live: העלאה ל-Google Play</title>
+<style>
+body{margin:0;background:#f5f6f8;color:#1b2129;font:16px/1.6 "Segoe UI",Arial,sans-serif}
+main{max-width:860px;margin:0 auto;padding:28px 20px 80px}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:21px;margin:40px 0 8px;padding-top:14px;border-top:1px solid #d5dae0}h3{font-size:17px;margin:22px 0 4px}
+table{border-collapse:collapse;width:100%;background:#fff;margin:10px 0}th,td{border:1px solid #d5dae0;padding:7px 10px;text-align:start;vertical-align:top}th{background:#e9edf2}
+li{margin:5px 0}bdi,code{font-family:Consolas,monospace;font-size:14.5px;background:#e9edf2;padding:1px 5px;border-radius:4px}
+.box{background:#fff;border:1px solid #d5dae0;border-radius:8px;padding:12px 14px;margin:6px 0 14px}
+.box pre{white-space:pre-wrap;font:15px/1.55 "Segoe UI",Arial,sans-serif;margin:8px 0 0}
+button{font:600 14px "Segoe UI",Arial;background:#1c62d1;color:#fff;border:0;border-radius:6px;padding:6px 16px;cursor:pointer}
+.warn{background:#fff4dc;border:1px solid #e8c36a;border-radius:8px;padding:10px 14px;margin:12px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Laser Live: העלאה ל-Google Play</h1>
+<p>עוברים לפי הסדר. שמות הכפתורים באנגלית, כמו ב-Play Console. ייתכן ש-Google שינתה שם של כפתור פה ושם.</p>
+<ol>
+<li><a href="#s1">היום: גיבוי המפתח ומייל לתמיכה</a></li>
+<li><a href="#s2">יצירת האפליקציה</a></li>
+<li><a href="#s3">טפסי App content</a></li>
+<li><a href="#s4">אבטחת נתונים</a></li>
+<li><a href="#s5">דירוג תוכן</a></li>
+<li><a href="#s6">דף החנות</a></li>
+<li><a href="#s7">העלאת המשחק ובדיקה סגורה</a></li>
+<li><a href="#s8">חבילות מטבעות</a></li>
+<li><a href="#s9">אחרי 14 ימים</a></li>
+</ol>
+
+<h2 id="s1">1. היום, לפני שהחשבון מאושר</h2>
+<h3>גיבוי המפתח</h3>
+<p>בתיקייה <b>מפתח חתימה - סודי</b> יש שני קבצים: <bdi>upload-key.jks</bdi> (המפתח) ו-<bdi>key.properties</bdi> (הסיסמה).</p>
+<ul>
+<li>מעתיקים את <bdi>upload-key.jks</bdi> לדיסק-און-קי, וגם ל-Google Drive הפרטי.</li>
+<li>פותחים את <bdi>key.properties</bdi> בפנקס רשימות, ושומרים את הסיסמה במקום נפרד מהמפתח, למשל במנהל סיסמאות או על דף בבית.</li>
+<li>לא שולחים אותם בוואטסאפ או במייל, ולא מעלים ל-GitHub.</li>
+<li>לא מוחקים את התיקייה <bdi>Documents\laser-live-signing</bdi>. ממנה נבנות הגרסאות הבאות.</li>
+</ul>
+<p>אם המפתח הולך לאיבוד, אפשר לבקש מ-Google להחליף אותו, אבל זה מעכב עדכונים.</p>
+<h3>מייל לתמיכה</h3>
+<p>הכתובת מוצגת לכולם בדף המשחק. עדיף לפתוח Gmail חדש ולא להשתמש בפרטי.</p>
+<div class="warn"><b>הכתובת שלך:</b> ב-Google Play מוצגים פרטי המפתח, ובמשחק עם רכישות זה יכול לכלול שם חוקי וכתובת מלאה. בדוק מה מוצג ב-Play Console, בפרטי החשבון, לפני שמפעילים רכישות.</div>
+
+<h2 id="s2">2. יצירת האפליקציה</h2>
+<p><b>Home &gt; Create app</b></p>
+<table>
+<tr><th>שדה</th><th>מה לבחור</th></tr>
+<tr><td>App name</td><td><bdi>Laser Live: AR Laser Tag</bdi></td></tr>
+<tr><td>Default language</td><td>English (United States). עברית מוסיפים בשלב 6</td></tr>
+<tr><td>App or game</td><td>Game</td></tr>
+<tr><td>Free or paid</td><td>Free</td></tr>
+<tr><td>Declarations</td><td>קוראים ומסמנים</td></tr>
+</table>
+
+<h2 id="s3">3. טפסי App content</h2>
+<p><b>Policy and programs &gt; App content</b>, או דרך רשימת המשימות ב-Dashboard.</p>
+<table>
+<tr><th>טופס</th><th>תשובה</th></tr>
+<tr><td>Privacy policy</td><td><bdi dir="ltr">https://natankrief55-alt.github.io/laser-arena/privacy.html</bdi></td></tr>
+<tr><td>App access</td><td>All functionality is available without special access</td></tr>
+<tr><td>Ads</td><td>Yes, my app contains ads</td></tr>
+<tr><td>Target audience</td><td>13-15, 16-17, 18 and over. לא לסמן מתחת ל-13. אם שואלים אם המשחק עלול למשוך ילדים קטנים: No</td></tr>
+<tr><td>Advertising ID</td><td>Yes. מטרות: Advertising or marketing, Analytics, Fraud prevention</td></tr>
+<tr><td>News / Government / Financial / Health</td><td>לא. המשחק לא שייך לאף אחד מהם</td></tr>
+<tr><td>Foreground service (אם מופיע)</td><td>לא לנחש. לשלוח לי צילום מסך. המשחק לא משתמש במיקום ברקע</td></tr>
+</table>
+
+<h2 id="s4">4. אבטחת נתונים (Data safety)</h2>
+<table>
+<tr><th>שאלה</th><th>תשובה</th></tr>
+<tr><td>Collect or share user data?</td><td>Yes</td></tr>
+<tr><td>Encrypted in transit?</td><td>Yes</td></tr>
+<tr><td>Account creation</td><td>My app does not allow users to create an account</td></tr>
+<tr><td>Can users request deletion?</td><td>Yes. אם מבקשים קישור: כתובת מדיניות הפרטיות</td></tr>
+</table>
+<p>מסמנים רק את הסוגים האלה. בכולם, בשאלה אם הנתון מעובד רק באופן זמני (ephemerally): <b>No</b>.</p>
+<table>
+<tr><th>סוג נתון</th><th>Collected</th><th>Shared</th><th>Required / Optional</th><th>מטרות</th></tr>
+<tr><td>Approximate location</td><td>כן</td><td>כן</td><td>Required</td><td>App functionality, Advertising, Analytics, Fraud prevention</td></tr>
+<tr><td>Precise location</td><td>כן</td><td>לא</td><td>Optional</td><td>App functionality</td></tr>
+<tr><td>Name</td><td>כן</td><td>לא</td><td>Required</td><td>App functionality</td></tr>
+<tr><td>User IDs</td><td>כן</td><td>לא</td><td>Required</td><td>App functionality, Analytics</td></tr>
+<tr><td>Purchase history</td><td>כן</td><td>לא</td><td>Optional</td><td>App functionality</td></tr>
+<tr><td>App interactions</td><td>כן</td><td>כן</td><td>Required</td><td>App functionality, Analytics, Advertising, Fraud prevention</td></tr>
+<tr><td>Other user-generated content</td><td>כן</td><td>לא</td><td>Optional</td><td>App functionality</td></tr>
+<tr><td>Crash logs</td><td>כן</td><td>לא</td><td>Optional</td><td>Analytics</td></tr>
+<tr><td>Diagnostics</td><td>כן</td><td>כן</td><td>Required</td><td>Analytics, Advertising, Fraud prevention</td></tr>
+<tr><td>Device or other IDs</td><td>כן</td><td>כן</td><td>Required</td><td>Advertising, Analytics, Fraud prevention</td></tr>
+</table>
+<p>בעמודת Shared, המטרות הן רק Advertising, Analytics ו-Fraud prevention.</p>
+<ul>
+<li><b>Photos, Videos, Audio: לא מסמנים.</b> תמונת המצלמה מעובדת בטלפון בלבד, ואין הקלטה.</li>
+<li>המיקום המדויק עובר לשחקנים בחדר כי השחקן נכנס למשחק איתם. לפי ההגדרות של Google, העברה שהמשתמש יוזם ומצפה לה לא נחשבת Sharing.</li>
+<li>ה-Shared מגיע מ-AdMob. התשובות נכונות גם כשהפרסומות של Google כבויות, כי הרכיב נמצא באפליקציה.</li>
+</ul>
+
+<h2 id="s5">5. דירוג תוכן (Content rating)</h2>
+<p>קטגוריה: <b>Game</b>. מייל: כתובת התמיכה.</p>
+<table>
+<tr><th>נושא</th><th>תשובה</th></tr>
+<tr><td>Violence</td><td>Yes. ירי בנשקים על דמויות אנושיות שנראות מציאותיות, הן נופלות ונעלמות</td></tr>
+<tr><td>Blood, gore, dismemberment</td><td>No</td></tr>
+<tr><td>Violence against defenseless characters</td><td>יש משימות עם בני ערובה: אפשר לפגוע בהם, והמשחק מעניש על זה. אם יש שאלה כזו, לענות Yes</td></tr>
+<tr><td>Fear / horror</td><td>No</td></tr>
+<tr><td>Sexual content, nudity</td><td>No</td></tr>
+<tr><td>Bad language</td><td>No</td></tr>
+<tr><td>Drugs, alcohol, tobacco</td><td>No</td></tr>
+<tr><td>Gambling, simulated gambling</td><td>No. הגלגל היומי והתיבות הם בונוס חינם ולא הימור</td></tr>
+<tr><td>Random items for real money (loot boxes)</td><td>No. קונים רק מטבעות, בכמות ידועה מראש</td></tr>
+<tr><td>Digital purchases</td><td>Yes</td></tr>
+<tr><td>Users interact / exchange content</td><td>Yes. משחקים יחד ורואים שמות. אין צ'אט, אין קול ואין תמונות</td></tr>
+<tr><td>Shares location with other users</td><td>Yes. לשחקנים באותו חדר</td></tr>
+</table>
+<p>הדירוג הסופי נקבע אוטומטית לפי התשובות, ויכול להיות שונה בין מדינות.</p>
+
+<h2 id="s6">6. דף החנות</h2>
+<p><b>Grow users &gt; Store presence &gt; Main store listing</b>. ממלאים אנגלית, ואז <b>Manage translations &gt; Add</b> ומוסיפים Hebrew.</p>
+<h3>English: App name</h3><div class="box"><button>העתקה</button><pre dir="ltr">Laser Live: AR Laser Tag</pre></div>
+<h3>English: Short description</h3><div class="box"><button>העתקה</button><pre dir="ltr">Real laser tag through your camera: fight friends, soldiers and drones</pre></div>
+<h3>English: Full description</h3><div class="box"><button>העתקה</button><pre dir="ltr">@@EN@@</pre></div>
+<h3>עברית: שם</h3><div class="box"><button>העתקה</button><pre>Laser Live: לייזר טאג AR</pre></div>
+<h3>עברית: תיאור קצר</h3><div class="box"><button>העתקה</button><pre>לייזר טאג אמיתי עם המצלמה: מול חברים, חיילים ורחפנים</pre></div>
+<h3>עברית: תיאור מלא</h3><div class="box"><button>העתקה</button><pre>@@HE@@</pre></div>
+<h3>תמונות (מתוך התיקייה "תמונות")</h3>
+<table>
+<tr><th>שדה</th><th>קובץ</th></tr>
+<tr><td>App icon</td><td><bdi>icon-512.png</bdi></td></tr>
+<tr><td>Feature graphic (התמונה הראשית)</td><td><bdi>feature-1024x500.png</bdi></td></tr>
+<tr><td>Phone screenshots, אנגלית</td><td><bdi>en-1.png</bdi> עד <bdi>en-7.png</bdi>, לפי הסדר</td></tr>
+<tr><td>Phone screenshots, עברית</td><td><bdi>he-1.png</bdi> עד <bdi>he-7.png</bdi>, לפי הסדר</td></tr>
+<tr><td>Video (לא חובה)</td><td>מעלים את <bdi>trailer.mp4</bdi> ל-YouTube כ-Unlisted ובלי פרסומות, ומדביקים את הקישור</td></tr>
+</table>
+<h3>Store settings</h3>
+<p>Category: <b>Action</b>. Tags: Shooter ומה שמתאים מהרשימה. Email: כתובת התמיכה.</p>
+
+<h2 id="s7">7. העלאת המשחק ובדיקה סגורה</h2>
+<div class="warn"><b>לפני כן:</b> בעמוד הניהול &gt; פרסומות, לכבות את "פרסומות של גוגל (AdMob) פעילות" וללחוץ "שמירה ופרסום". עד שיש חשבון AdMob מוצגות שם פרסומות ניסיון שלא משלמות.</div>
+<ol>
+<li><b>Test and release &gt; Testing &gt; Closed testing</b>, ואז <b>Manage track</b> על Alpha.</li>
+<li><b>Countries / regions</b>: Israel, וכל מדינה אחרת שיש בה בודקים.</li>
+<li><b>Testers &gt; Create email list</b>: כתובות ה-Gmail שהבודקים מחוברים איתן ל-Play בטלפון. במקום Feedback URL שמים את מייל התמיכה.</li>
+<li><b>Create new release</b>. אם שואלים על Play App Signing, מאשרים את ברירת המחדל: Google שומרת את מפתח האפליקציה.</li>
+<li>גוררים את <bdi>laser-live-1.0.0-44.aab</bdi>.</li>
+<li>Release notes:
+<div class="box"><button>העתקה</button><pre dir="ltr">&lt;en-US&gt;
+First store version. Laser tag with friends, 100 missions and endless survival.
+&lt;/en-US&gt;
+&lt;iw-IL&gt;
+הגרסה הראשונה בחנות. לייזר טאג עם חברים, 100 משימות והישרדות בלי סוף.
+&lt;/iw-IL&gt;</pre></div>אם העברית לא נוספה כשפה, מוחקים את החלק שלה.</li>
+<li><b>Next &gt; Save</b>, ואז <b>Publishing overview &gt; Send for review</b>.</li>
+<li>אחרי האישור, מעתיקים מהלשונית Testers את <b>Join on the web</b> ושולחים לבודקים.</li>
+</ol>
+<h3>הודעה לבודקים</h3>
+<div class="box"><button>העתקה</button><pre>היי, תודה שאתם עוזרים לי לבדוק את Laser Live!
+1. אם המשחק כבר מותקן מהקישור הישן, מחקו אותו קודם. ההתקדמות והמטבעות יתאפסו.
+2. פתחו את הקישור עם חשבון ה-Gmail ששלחתם לי, ולחצו "Become a tester": [להדביק כאן את הקישור]
+3. התקינו מ-Google Play ושחקו.
+4. חשוב: אל תצאו מהבדיקה במשך 14 ימים לפחות. כדאי להיכנס ולשחק כמה פעמים.
+5. משהו לא עובד? הגדרות > שפה, פרטיות ועזרה > "משהו לא עובד? כתבו לנו".</pre></div>
+<p>צריך לפחות <b>12 בודקים שרשומים 14 ימים ברצף</b>. התקנה לבד לא מספיקה, צריך ללחוץ על הקישור. עם 15 עד 20 יש מרווח אם מישהו עוזב.</p>
+
+<h2 id="s8">8. חבילות מטבעות</h2>
+<p>קודם פותחים פרופיל תשלומים (Google תבקש פרטי בנק). אחר כך <b>Monetize with Play &gt; Products &gt; In-app / One-time products</b>. המזהים חייבים להיות בדיוק כאלה, ומפעילים (Activate) כל אחד.</p>
+<table>
+<tr><th>Product ID</th><th>Name</th><th>מחיר</th></tr>
+<tr><td><bdi>coins_1</bdi></td><td>100 L-Coins</td><td>1.90 ₪</td></tr>
+<tr><td><bdi>coins_2</bdi></td><td>550 L-Coins</td><td>8.90 ₪</td></tr>
+<tr><td><bdi>coins_3</bdi></td><td>1,200 L-Coins</td><td>17.90 ₪</td></tr>
+<tr><td><bdi>coins_4</bdi></td><td>7,000 L-Coins</td><td>89.90 ₪</td></tr>
+<tr><td><bdi>coins_5</bdi></td><td>15,000 L-Coins</td><td>169.90 ₪</td></tr>
+</table>
+<p>כדי לבדוק קנייה בלי לשלם: <b>Settings &gt; License testing</b>, ומוסיפים את ה-Gmail שלך. עדיין לא נבדקה קנייה אמיתית, אז חובה לבדוק לפני ההשקה.</p>
+
+<h2 id="s9">9. אחרי 14 ימים</h2>
+<ol>
+<li>ב-Dashboard לוחצים <b>Apply for production</b>.</li>
+<li>Google שואלת איך גייסת בודקים, מה הם אמרו ומה שינית. לכן <b>כבר מהיום הראשון</b> כדאי לרשום: מי שיחק, מה אמרו, מה תוקן.</li>
+<li>אחרי האישור: <b>Production &gt; Create new release</b>, ובוחרים את הגרסה האחרונה מהבדיקה.</li>
+</ol>
+<p>לכל עדכון צריך קובץ AAB חדש עם מספר גבוה יותר. בקש ממני "קובץ חדש לחנות".</p>
+</main>
+<script>
+document.querySelectorAll('.box button').forEach(b => b.onclick = async () => {
+  const pre = b.parentElement.querySelector('pre');
+  try { await navigator.clipboard.writeText(pre.textContent); }
+  catch (e) { const r = document.createRange(); r.selectNodeContents(pre); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); }
+  b.textContent = 'הועתק'; setTimeout(() => b.textContent = 'העתקה', 1500);
+});
+</script>
+</body>
+</html>
