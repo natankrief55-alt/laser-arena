@@ -15,8 +15,8 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: macos-26-intel # the ARM ones had no free machine
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
