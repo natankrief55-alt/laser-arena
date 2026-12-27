@@ -28,6 +28,20 @@ class Net {
 
   static Future<void>? _app;
 
+  /// The server's clock. Two phones can be many seconds apart, and then one
+  /// waits far too long to come back, or never hears that it was hit.
+  static int now() => DateTime.now().millisecondsSinceEpoch + _ahead;
+  static int _ahead = 0;
+  static Future<void> _clock() async {
+    final first = Completer<void>();
+    db.ref('.info/serverTimeOffset').onValue.listen((e) {
+      final v = e.snapshot.value;
+      if (v is num) _ahead = v.round();
+      if (!first.isCompleted) first.complete();
+    }, onError: (_) {});
+    await first.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+  }
+
   /// Several parts of the game start with this; it happens once.
   static Future<void> app() => _app ??= _start().catchError((Object e) {
         _app = null;
@@ -60,6 +74,7 @@ class Net {
       await p.setString('pid', id);
     }
     myId = id;
+    await _clock();
     _ready = true;
   }
 }
@@ -137,12 +152,13 @@ class PlayerState {
         name: (m['name'] ?? t('player')).toString(),
         color: ((m['color'] ?? 0) as num).toInt().clamp(0, shirtColors.length - 1),
         team: m['team'] == 'B' ? 'B' : 'A',
-        hp: ((m['hp'] ?? Combat.hp) as num).toDouble(),
+        // shots landing at the same moment may take it a little below nothing
+        hp: math.max(0, ((m['hp'] ?? Combat.hp) as num).toDouble()),
         again: m['again'] == true,
         busy: m['busy'] == true,
         xp: ((m['xp'] ?? 0) as num).toInt(),
         streak: ((m['streak'] ?? 0) as num).toInt(),
-        shield: ((m['shield'] ?? 0) as num).toDouble(),
+        shield: math.max(0, ((m['shield'] ?? 0) as num).toDouble()),
         worn: '${m['worn'] ?? ''}'.split(',').where((x) => x.isNotEmpty).toList(),
         frame: '${m['frame'] ?? ''}',
         win: '${m['win'] ?? ''}',
@@ -195,8 +211,11 @@ class MatchSession extends ChangeNotifier {
 
   final _events = StreamController<MatchEvent>.broadcast();
   Stream<MatchEvent> get events => _events.stream;
-  StreamSubscription? _roomSub, _evSub;
-  final int _joinedAt = DateTime.now().millisecondsSinceEpoch;
+  StreamSubscription? _evSub;
+  final List<StreamSubscription> _subs = [];
+  final Map<String, Object?> _raw = {}; // the room as last heard, without its events
+  Timer? _soon;
+  final int _joinedAt = Net.now();
 
   MatchSession._(this.code) : room = Net.db.ref('rooms/$code');
 
@@ -282,32 +301,15 @@ class MatchSession extends ChangeNotifier {
     final meRef = room.child('players/${Net.myId}');
     await meRef.child('online').onDisconnect().set(false);
     await meRef.child('loc').onDisconnect().remove(); // nobody's place stays behind
-    _roomSub = room.onValue.listen((e) {
-      final v = e.snapshot.value;
-      if (v is! Map) {
-        closed = true;
-        notifyListeners();
-        return;
-      }
-      hostId = (v['hostId'] ?? '').toString();
-      mode = v['mode'] == 'hp' ? GameMode.hp : GameMode.hits;
-      target = ((v['target'] ?? 10) as num).toInt();
-      teams = v['teams'] == true;
-      weaponIndex = ((v['weapon'] ?? 0) as num).toInt();
-      grenades = v['grenades'] == true;
-      maxHp = math.max(1, ((v['maxHp'] ?? 100) as num).toInt()); // rooms of older versions have 100
-      state = (v['state'] ?? 'lobby').toString();
-      winner = v['winner']?.toString();
-      final ps = <String, PlayerState>{};
-      if (v['players'] is Map) {
-        (v['players'] as Map).forEach((k, p) {
-          if (p is Map) ps[k.toString()] = PlayerState.fromMap(k.toString(), p);
-        });
-      }
-      players = ps;
-      notifyListeners();
-      _restartIfAgreed();
-    });
+    // Each part by itself, and not the room as a whole: that brought every shot
+    // of the match again with every step anybody took, more and more as it went
+    // on, until hits took many seconds to arrive.
+    for (final k in _parts) {
+      _subs.add(room.child(k).onValue.listen((e) {
+        _raw[k] = e.snapshot.value;
+        _soon ??= Timer(const Duration(milliseconds: 12), _hear);
+      }));
+    }
     _evSub = room.child('events').orderByChild('ts').startAt(_joinedAt).onChildAdded.listen((e) {
       final v = e.snapshot.value;
       if (v is! Map) return;
@@ -385,6 +387,43 @@ class MatchSession extends ChangeNotifier {
     await room.update(upd);
   }
 
+  static const _parts = ['hostId', 'mode', 'target', 'teams', 'weapon', 'grenades', 'maxHp', 'state', 'winner', 'players'];
+
+  /// Takes in what was heard. Things changed together arrive one after another,
+  /// so it waits a moment and takes them together.
+  void _hear() {
+    _soon?.cancel();
+    _soon = null;
+    if (_gone || _raw.length < _parts.length) return;
+    final v = _raw;
+    if (v['hostId'] == null && v['state'] == null) {
+      closed = true;
+      notifyListeners();
+      return;
+    }
+    hostId = (v['hostId'] ?? '').toString();
+    mode = v['mode'] == 'hp' ? GameMode.hp : GameMode.hits;
+    target = ((v['target'] ?? 10) as num).toInt();
+    teams = v['teams'] == true;
+    weaponIndex = ((v['weapon'] ?? 0) as num).toInt();
+    grenades = v['grenades'] == true;
+    maxHp = math.max(1, ((v['maxHp'] ?? 100) as num).toInt()); // rooms of older versions have 100
+    state = (v['state'] ?? 'lobby').toString();
+    winner = v['winner']?.toString();
+    players = _playersOf(v['players']);
+    notifyListeners();
+    _restartIfAgreed();
+  }
+
+  static Map<String, PlayerState> _playersOf(Object? v) => {
+        if (v is Map)
+          for (final e in v.entries)
+            if (e.value is Map) e.key.toString(): PlayerState.fromMap(e.key.toString(), e.value as Map),
+      };
+
+  /// What happened goes to everybody, and is cleared away once they had it.
+  void _clearLater(DatabaseReference event) => Future.delayed(const Duration(seconds: 12), () => event.remove().catchError((_) {}));
+
   Future<void> backToLobby() => room.update({'state': 'lobby', 'winner': null});
 
   /// Shooter-side hit, or several gathered within a moment. Returns true if it killed the target.
@@ -392,51 +431,58 @@ class MatchSession extends ChangeNotifier {
     final mine = me, t = players[to];
     if (state != 'playing' || mine == null || t == null || !mine.alive || !t.alive || to == myId) return false;
     if (teams && mine.team == t.team) return false;
-    var kill = false;
-    if (mode == GameMode.hp) {
-      final res = await room.child('players/$to').runTransaction((v) {
-        if (v is! Map) return Transaction.abort();
-        final m = Map<String, Object?>.from(v);
-        if (m['alive'] == false) return Transaction.abort();
-        final since = DateTime.now().millisecondsSinceEpoch - ((m['respawnAt'] ?? 0) as num).toInt();
-        if (since >= 0 && since < 2000) return Transaction.abort(); // just respawned: protected
-        // a plate takes the hit first
-        final plate = ((m['shield'] ?? 0) as num).toDouble(), stopped = math.min(plate, damage);
-        if (plate > 0) m['shield'] = plate - stopped;
-        var hp = ((m['hp'] ?? maxHp) as num).toDouble() - (damage - stopped);
-        m['hitsTaken'] = ((m['hitsTaken'] ?? 0) as num).toInt() + hits;
-        if (hp < .5) {
-          hp = 0;
-          m['alive'] = false;
-          m['deaths'] = ((m['deaths'] ?? 0) as num).toInt() + 1;
-          m['respawnAt'] = DateTime.now().millisecondsSinceEpoch + 5000;
-        }
-        m['hp'] = hp;
-        return Transaction.success(m);
-      });
-      if (!res.committed) return false;
-      final after = res.snapshot.value;
-      kill = after is Map && after['alive'] == false && ((after['hp'] ?? 1) as num) <= 0;
-      await room.child('players/$myId/hits').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + hits));
-      if (kill) {
-        await room.child('players/$myId/kills').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + 1));
-      }
-    } else {
-      await room.child('players/$myId/hits').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + hits));
-      await room.child('players/$to/hitsTaken').runTransaction((v) => Transaction.success(((v ?? 0) as num).toInt() + hits));
+    final event = room.child('events').push(), hp = mode == GameMode.hp;
+    Map<String, Object?> told(bool kill) => {
+          'from': myId,
+          'to': to,
+          'zone': zone.name,
+          'dmg': damage.round(),
+          'w': weapon,
+          if (beam > 0) 'c': beam,
+          'kill': kill,
+          'ts': ServerValue.timestamp,
+        };
+    // a plate takes the hit first
+    final stopped = hp ? math.min(t.shield, damage) : 0.0, through = damage - stopped;
+    if (hp) {
+      final since = Net.now() - t.respawnAt;
+      if (since >= 0 && since < 2000) return false; // just respawned: protected
     }
-    await room.child('events').push().set({
-      'from': myId,
-      'to': to,
-      'zone': zone.name,
-      'dmg': damage.round(),
-      'w': weapon,
-      if (beam > 0) 'c': beam,
-      'kill': kill,
-      'ts': ServerValue.timestamp,
+    final last = hp && t.hp - through < .5; // as far as this phone knows
+    // One message, and the server does the sums. Reading, working it out and
+    // writing back had to start over whenever the other player had moved.
+    final way = Stopwatch()..start();
+    await room.update({
+      'players/$to/hitsTaken': ServerValue.increment(hits),
+      'players/$myId/hits': ServerValue.increment(hits),
+      if (hp && through > 0) 'players/$to/hp': ServerValue.increment(-through),
+      if (hp && stopped > 0) 'players/$to/shield': ServerValue.increment(-stopped),
+      if (!last) 'events/${event.key}': told(false),
     });
-    if (kill || mode == GameMode.hits) await _checkWin();
+    lastHitMs = way.elapsedMilliseconds;
+    var kill = false;
+    if (hp) {
+      _hear();
+      final now = players[to];
+      if (now != null && now.alive && now.hp < .5) kill = await _takeDown(to);
+      if (kill) await room.child('players/$myId/kills').set(ServerValue.increment(1));
+      if (last || kill) await event.set(told(kill));
+    }
+    _clearLater(event);
+    if (kill || !hp) await _checkWin();
     return kill;
+  }
+
+  /// Out of health: whoever says so first took him down, and only once.
+  Future<bool> _takeDown(String id) async {
+    final res = await room.child('players/$id/alive').runTransaction((v) => v == false ? Transaction.abort() : Transaction.success(false));
+    if (!res.committed) return false;
+    await room.update({
+      'players/$id/hp': 0,
+      'players/$id/deaths': ServerValue.increment(1),
+      'players/$id/respawnAt': Net.now() + 5000,
+    });
+    return true;
   }
 
   /// Smoke, flash or pulse landed on [to]: their phone shows it.
@@ -444,18 +490,17 @@ class MatchSession extends ChangeNotifier {
     final p = players[to];
     if (state != 'playing' || p == null || !p.alive || to == myId) return;
     if (teams && me?.team == p.team) return;
-    await room.child('events').push().set({'from': myId, 'to': to, 'zone': 'fx', 'dmg': 0, 'w': 'FX_${g.name.toUpperCase()}', 'secs': g.rule.secs, 'kill': false, 'ts': ServerValue.timestamp});
+    final event = room.child('events').push();
+    _clearLater(event);
+    await event.set({'from': myId, 'to': to, 'zone': 'fx', 'dmg': 0, 'w': 'FX_${g.name.toUpperCase()}', 'secs': g.rule.secs, 'kill': false, 'ts': ServerValue.timestamp});
   }
 
   Future<void> plate(double amount) => meRef.child('shield').set(amount);
 
   Future<void> _checkWin() async {
-    final snap = await room.child('players').get();
-    if (snap.value is! Map) return;
-    final ps = <String, PlayerState>{};
-    (snap.value as Map).forEach((k, p) {
-      if (p is Map) ps[k.toString()] = PlayerState.fromMap(k.toString(), p);
-    });
+    _hear();
+    if (state != 'playing') return;
+    final ps = players;
     String? w;
     if (teams) {
       for (final team in const ['A', 'B']) {
@@ -474,25 +519,55 @@ class MatchSession extends ChangeNotifier {
 
   /// Out of the fight for a while: recover some health.
   Future<void> heal(double amount, {double? upTo}) async {
-    final top = upTo ?? maxHp * Combat.healUpTo;
-    await meRef.child('hp').runTransaction((v) {
-      final hp = (v is num ? v : 0).toDouble();
-      return hp <= 0 || hp >= top ? Transaction.abort() : Transaction.success(math.min(top, hp + amount));
-    });
+    final top = upTo ?? maxHp * Combat.healUpTo, m = me;
+    if (m == null || !m.alive || m.hp <= 0 || m.hp >= top) return;
+    await meRef.child('hp').set(ServerValue.increment(math.min(amount, top - m.hp)));
   }
+
+  /// How long the last hit took to reach the server.
+  static int lastHitMs = 0;
+
+  int _emptySince = 0, _downSince = 0;
 
   /// Bring me back after the respawn timer.
   Future<void> respawnIfDue() async {
     final m = me;
-    if (m == null || m.alive || state != 'playing') return;
-    if (DateTime.now().millisecondsSinceEpoch >= m.respawnAt) {
+    if (m == null || state != 'playing') return;
+    // whoever shot me lost the connection before he could say it
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (m.alive) {
+      _downSince = 0;
+      if (m.hp >= .5 || mode != GameMode.hp) {
+        _emptySince = 0;
+      } else if (_emptySince == 0) {
+        _emptySince = now;
+      } else if (now - _emptySince > 2500) {
+        _emptySince = 0;
+        await _takeDown(myId);
+      }
+      return;
+    }
+    // counted here: the time written by the shooter may still be on its way
+    if (_downSince == 0) _downSince = now;
+    if (now - _downSince >= 4800) {
+      _downSince = now;
       await room.child('players/$myId').update({'hp': maxHp, 'alive': true, 'shield': null});
     }
   }
 
-  Future<void> leave() async {
-    _roomSub?.cancel();
+  bool _gone = false;
+  void _hangUp() {
+    _gone = true;
+    _soon?.cancel();
     _evSub?.cancel();
+    for (final x in _subs) {
+      x.cancel();
+    }
+    _subs.clear();
+  }
+
+  Future<void> leave() async {
+    _hangUp();
     try {
       if (isHost && players.length <= 1) {
         await room.remove();
@@ -508,8 +583,7 @@ class MatchSession extends ChangeNotifier {
 
   @override
   void dispose() {
-    _roomSub?.cancel();
-    _evSub?.cancel();
+    _hangUp();
     _events.close();
     super.dispose();
   }

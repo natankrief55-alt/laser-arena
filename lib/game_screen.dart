@@ -23,6 +23,7 @@ import 'match.dart';
 import 'light.dart';
 import 'motion.dart';
 import 'sfx.dart';
+import 'speed_view.dart';
 import 'weapon_view.dart';
 import 'bgm.dart';
 import 'focus_mode.dart';
@@ -39,6 +40,7 @@ import 'shot_fx.dart';
 import 'ad_view.dart';
 import 'ads.dart';
 import 'drones.dart';
+import 'eye.dart';
 import 'drone_data.dart';
 import 'world.dart';
 import 'surround.dart';
@@ -85,6 +87,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final _track = TargetTrack();
   List<Target> get _targets => _track.at(DateTime.now().millisecondsSinceEpoch);
   Size _imgSize = Size.zero;
+  Outline? _outline; // of whoever is near the crosshair, in the same picture
+  int _takenAt = 0; // when the last searched picture was taken
   double _maxZoom = 1;
 
   // sensors + weapon animation
@@ -890,7 +894,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       } catch (_) {}
       // only real players are looked for in the picture; training skips the
       // heaviest work of all
-      if (!_solo) await ctrl.startImageStream(_onFrame);
+      if (!_solo && !await Eye.start(_onSighting)) await ctrl.startImageStream(_onFrame);
       // closed meanwhile, or the solo game is over and its results cover everything
       if (!mounted || (_solo && _showResults)) {
         await ctrl.dispose();
@@ -961,6 +965,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _cam = null;
     _watching = false;
     _turn.reset();
+    if (!_solo) await Eye.stop();
     if (c == null) return;
     try {
       if (c.value.isStreamingImages) await c.stopImageStream();
@@ -969,6 +974,26 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   // ---------------- detection ----------------
+
+  void _onSighting(Sighting s) {
+    if (mounted) _seen(s.people, s.size, s.ageMs, s.outline);
+  }
+
+  void _seen(List<Target> people, Size size, int ageMs, [Outline? outline]) {
+    final now = DateTime.now().millisecondsSinceEpoch, taken = now - ageMs;
+    final slid = _takenAt == 0 ? Offset.zero : _motion.slide(size, now - _takenAt, ageMs, zoom: _zoomTo);
+    _track.update(people, now, taken: taken, slid: slid);
+    _imgSize = size;
+    _outline = outline;
+    _takenAt = taken;
+  }
+
+  /// The picture that was searched is older than the one on the screen: how far
+  /// everything has moved since, and for how long people went on walking.
+  ({Offset slid, double walked}) _since() {
+    final ago = DateTime.now().millisecondsSinceEpoch - _takenAt;
+    return (slid: _motion.slide(_imgSize, ago, 50, zoom: _zoomTo), walked: ((ago - 50) / 1000).clamp(0.0, .2));
+  }
 
   Future<void> _onFrame(CameraImage img) async {
     final now = DateTime.now();
@@ -992,8 +1017,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           targets.add(t);
         }
       }
-      _track.update(targets, DateTime.now().millisecondsSinceEpoch);
-      _imgSize = upright;
+      if (mounted) _seen(targets, upright, DateTime.now().difference(now).inMilliseconds + 45);
     } catch (_) {
       // a dropped frame is fine
     } finally {
@@ -1059,14 +1083,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   /// Who the person in the picture is, out of everybody on the field: by where
   /// the phones are (GPS and compass) and by shirt colour.
   ({String? id, Sure sure}) _who(Target t) {
-    final s = _s!, me = s.me, mine = _geo?.last, now = DateTime.now().millisecondsSinceEpoch;
+    final s = _s!, me = s.me, mine = _geo?.last;
     final all = <Suspect>[];
     for (final p in s.players.values) {
       if (p.id == s.myId) continue;
       final ours = s.teams && me != null && p.team == me.team;
       if (!p.online && (ours || !p.alive)) continue; // gone home
       double? off;
-      if (mine != null && _motion.hasCompass && p.hasLoc && (now - p.locTs).abs() < 8000) {
+      if (mine != null && _motion.hasCompass && p.hasLoc && (Net.now() - p.locTs).abs() < 8000) {
         final d = Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!);
         final err = mine.accuracy + (p.acc ?? 10) + 2;
         final diff = Geo.angleDiff(Geo.bearing(mine.latitude, mine.longitude, p.lat!, p.lng!), _motion.heading).abs();
@@ -1099,21 +1123,21 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (s == null || s.state != 'playing' || _tac.smoke.on || _tac.blind.on || _tac.emp.on) return const [];
     final out = <Mark>[], seen = <String>{};
     if (!_imgSize.isEmpty) {
-      final k = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height), mid = Offset(_imgSize.width / 2, _imgSize.height / 2);
-      Offset at(Offset p) => (p - mid) * k + sz.center(Offset.zero);
+      final k = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height), mid = Offset(_imgSize.width / 2, _imgSize.height / 2), since = _since();
       for (final t in _targets) {
-        final w = _who(t);
+        final w = _who(t), moved = since.slid + t.speed * since.walked;
+        Offset at(Offset p) => (p + moved - mid) * k + sz.center(Offset.zero);
         if (w.id == null || w.sure == Sure.out) continue;
         seen.add(w.id!);
         out.add(Mark.seen(Rect.fromPoints(at(t.body.topLeft), at(t.body.bottomRight)), w.id == _feats.owed(s.myId) ? tr('pay_back', [_nameOf(w.id!)]) : _nameOf(w.id!), enemy: w.sure == Sure.enemy));
       }
     }
-    final mine = _geo?.last, now = DateTime.now().millisecondsSinceEpoch;
+    final mine = _geo?.last;
     if (mine == null || !_motion.hasCompass) return out;
     final focal = _zoom * sz.width / 2 / math.tan(cameraFov / 2 * math.pi / 180);
     for (final p in s.players.values) {
       if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || seen.contains(p.id)) continue;
-      if ((s.teams && p.team == s.me?.team) || (now - p.locTs).abs() > 8000) continue;
+      if ((s.teams && p.team == s.me?.team) || (Net.now() - p.locTs).abs() > 8000) continue;
       final d = Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!);
       // so near, the two positions say nothing about the direction
       if (d < (mine.accuracy + (p.acc ?? 10)) * 1.2) continue;
@@ -1156,12 +1180,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   /// The person under the crosshair (screen centre = image centre).
   ({Target t, HitZone zone})? _aimed([Offset screenOffset = Offset.zero]) {
     if (_imgSize.isEmpty) return null;
+    final since = _since();
     final sz = MediaQuery.of(context).size;
     final scale = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height);
-    final c = Offset(_imgSize.width / 2, _imgSize.height / 2) + screenOffset / scale;
+    final c = Offset(_imgSize.width / 2, _imgSize.height / 2) + screenOffset / scale - since.slid;
     ({Target t, HitZone zone})? best;
     for (final t in _targets) {
-      final z = t.zoneAt(c);
+      final z = t.zoneAt(c - t.speed * since.walked, _outline);
       if (z == null) continue;
       if (z == HitZone.head) return (t: t, zone: z);
       if (best == null || t.body.width * t.body.height < best.t.body.width * best.t.body.height) best = (t: t, zone: z);
@@ -1604,10 +1629,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         }
       }
     } else {
-      final s = _s!, mine = _geo?.last, now = DateTime.now().millisecondsSinceEpoch;
+      final s = _s!, mine = _geo?.last;
       if (mine == null) return out;
       for (final p in s.players.values) {
-        if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || (now - p.locTs).abs() > 15000 || (s.teams && p.team == s.me?.team)) continue;
+        if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || (Net.now() - p.locTs).abs() > 15000 || (s.teams && p.team == s.me?.team)) continue;
         out.add((p.id, null, (rel: Geo.angleDiff(Geo.bearing(mine.latitude, mine.longitude, p.lat!, p.lng!), _motion.heading), dist: Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!))));
       }
     }
@@ -1823,9 +1848,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       final victims = <String, int>{};
       if (mine != null) {
         final (lat, lng) = Geo.destination(mine.latitude, mine.longitude, g.bearing, g.dist);
-        final now = DateTime.now().millisecondsSinceEpoch;
         for (final p in s.players.values) {
-          if (p.id == s.myId || !p.alive || !p.hasLoc || (now - p.locTs).abs() > 10000) continue;
+          if (p.id == s.myId || !p.alive || !p.hasLoc || (Net.now() - p.locTs).abs() > 10000) continue;
           if (s.teams && me != null && p.team == me.team) continue;
           final d = Geo.distance(lat, lng, p.lat!, p.lng!);
           final reach = radiusM + math.min(6.0, (p.acc ?? 8) * 0.5);
@@ -1876,7 +1900,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (_imgSize.isEmpty) return null;
     final sz = MediaQuery.of(context).size;
     final scale = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height);
-    Offset toScreen(Offset q) => (q - Offset(_imgSize.width / 2, _imgSize.height / 2)) * scale + sz.center(Offset.zero);
+    final slid = _since().slid;
+    Offset toScreen(Offset q) => (q + slid - Offset(_imgSize.width / 2, _imgSize.height / 2)) * scale + sz.center(Offset.zero);
     Target? best;
     var bestD = double.infinity;
     for (final t in _targets) {
@@ -2184,6 +2209,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             ),
           if (_bonusAt != null) IgnorePointer(child: CustomPaint(size: size, painter: BonusPainter(_bonusAt!, _bonusT))),
           IgnorePointer(child: DamageNumbers(items: _dmgNums)),
+          if (Settings.speed) const Align(alignment: Alignment.bottomCenter, child: Padding(padding: EdgeInsets.only(bottom: 4), child: SpeedView())),
           if (_banner.isNotEmpty)
             Align(alignment: const Alignment(0, 0.2), child: IgnorePointer(child: Text(_banner, style: teko(28 * Lang.k, color: _bannerColor)))),
 
@@ -2392,7 +2418,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
               alignment: Alignment.center,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text(t('eliminated'), style: teko(64 * Lang.k, color: kHudRed)),
-                Text(t('respawn', [math.max(0, ((_s!.me!.respawnAt - DateTime.now().millisecondsSinceEpoch) / 1000).ceil())]), style: rubik(18)),
+                Text(t('respawn', [math.max(0, ((_s!.me!.respawnAt - Net.now()) / 1000).ceil())]), style: rubik(18)),
               ]),
             ),
           if (_s != null && _s!.state == 'ended') _victory(_s!),

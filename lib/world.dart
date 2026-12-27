@@ -52,7 +52,7 @@ class Attitude {
       _north = _north.rotated(axis, a);
     }
     _past.add((us: us, up: _up!, north: _north));
-    while (_past.length > 2 && us - _past.first.us > 250000) {
+    while (_past.length > 2 && us - _past.first.us > 600000) {
       _past.removeAt(0);
     }
   }

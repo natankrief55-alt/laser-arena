@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,7 +60,8 @@ void main() {
   test('points guessed outside the picture are not used', () {
     final low = {for (final e in person.entries) e.key: e.value + const Offset(0, 350)};
     final t = Target.fromPose(pose(low), size)!;
-    expect(t.limbs.where((l) => l.zone == HitZone.legs), isEmpty);
+    expect(t.limbs.where((l) => l.a.dy > 735 || l.b.dy > 735), isEmpty);
+    expect(t.zoneAt(const Offset(635, 850)), isNull);
   });
 
   test('sideways he is narrow, but not a line', () {
@@ -69,6 +71,47 @@ void main() {
     expect(t.zoneAt(const Offset(618, 260)), HitZone.body);
     expect(t.zoneAt(const Offset(582, 260)), HitZone.body);
     expect(t.zoneAt(const Offset(660, 260)), isNull);
+  });
+
+  test('half of him behind a wall: one shoulder and the face are enough', () {
+    const half = {T.nose, T.leftEye, T.leftEar, T.leftShoulder, T.leftElbow, T.leftWrist, T.leftHip};
+    final t = Target.fromPose(pose({...person, T.leftEye: const Offset(608, 95)}, faint: person.keys.toSet().difference(half)), size)!;
+    expect(t.zoneAt(const Offset(605, 95)), HitZone.head);
+    expect(t.zoneAt(const Offset(620, 260)), HitZone.body);
+    expect(t.zoneAt(const Offset(695, 290)), HitZone.arms);
+  });
+
+  test('only a face over a wall', () {
+    const face = {T.nose, T.leftEye, T.rightEye, T.leftEar, T.rightEar};
+    final t = Target.fromPose(pose({...person, T.leftEye: const Offset(608, 95), T.rightEye: const Offset(592, 95)}, faint: person.keys.toSet().difference(face)), size)!;
+    expect(t.zoneAt(const Offset(600, 95)), HitZone.head);
+    expect(t.zoneAt(const Offset(600, 260)), isNull);
+  });
+
+  test('the outline widens a body, and never makes one', () {
+    final t = Target.fromPose(pose(person), size)!;
+    Outline all(int v) => Outline(Uint8List(Outline.wide * Outline.high)..fillRange(0, Outline.wide * Outline.high, v), const Rect.fromLTWH(320, 0, 640, 480));
+    const coat = Offset(672, 300), far = Offset(900, 300), chest = Offset(600, 260);
+    expect(t.zoneAt(const Offset(660, 330)), isNull);
+    expect(t.zoneAt(const Offset(660, 330), all(255)), isNotNull);
+    expect(t.zoneAt(coat, all(100)), t.zoneAt(coat));
+    expect(t.zoneAt(far, all(255)), isNull);
+    expect(t.zoneAt(chest, all(0)), isNull, reason: 'the wall behind him, seen past his side');
+    expect(t.zoneAt(const Offset(565, 560), all(0)), HitZone.legs, reason: 'below the part that was looked at');
+  });
+
+  test('somebody walking is followed, a turning phone is not a step', () {
+    Target at(double x) => Target.fromPose(pose({for (final e in person.entries) e.key: e.value + Offset(x, 0)}), size)!;
+    final k = TargetTrack();
+    for (var i = 0; i < 8; i++) {
+      k.update([at(i * 20)], 1000 + i * 100);
+    }
+    expect(k.at(1700).single.speed.dx, closeTo(200, 5));
+    final still = TargetTrack();
+    for (var i = 0; i < 8; i++) {
+      still.update([at(i * 20)], 1000 + i * 100, slid: const Offset(20, 0));
+    }
+    expect(still.at(1700).single.speed.distance, lessThan(1));
   });
 
   test('a lost frame does not lose the player, a long gap does', () {

@@ -273,6 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Settings.saver = v;
           FocusMode.frameRate(v);
         }, note: 'saver_d'),
+        _switch('speed', Settings.speed, (v) => Settings.speed = v, note: 'speed_d'),
         _switch('focus_mode', FocusMode.active, (v) => FocusMode.set(v).then((_) => mounted ? setState(() {}) : null), note: 'focus_short'),
       ];
 
