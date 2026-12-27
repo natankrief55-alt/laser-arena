@@ -32,11 +32,10 @@ for f in ios/Runner/Assets.xcassets/AppIcon.appiconset/*.png; do
   sips -z "$s" "$s" ci/android/store_icon_512.png --out "$f" >/dev/null
 done
 
-# older iPhones cannot play ogg
-for f in assets/music/*.ogg; do
-  ffmpeg -loglevel error -y -i "$f" -vn -c:a aac -b:a 160k "${f%.ogg}.m4a" && rm "$f"
-done
-ls assets/music
+# older iPhones cannot play ogg; the workflow made m4a files of them on Linux
+ls assets/music/*.m4a
+[ "$(ls assets/music/*.m4a | wc -l)" -eq "$(ls assets/music/*.ogg | wc -l)" ]
+rm assets/music/*.ogg
 
 # ML Kit registers its classes and model by itself; without these the linker drops them
 printf '\nOTHER_LDFLAGS = $(inherited) -ObjC -all_load\n' >> ios/Flutter/Release.xcconfig

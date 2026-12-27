@@ -14,7 +14,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  sound: # on a Mac the converter alone can take an hour to install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: which ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
+      - run: for f in assets/music/*.ogg; do ffmpeg -loglevel error -y -i "$f" -vn -c:a aac -b:a 160k "${f%.ogg}.m4a"; done; ls -l assets/music
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music
+          path: assets/music/*.m4a
+          if-no-files-found: error
+
   ios:
+    needs: sound
     runs-on: macos-26-intel # the ARM ones had no free machine
     timeout-minutes: 90
     steps:
@@ -25,8 +39,10 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Sound converter
-        run: which ffmpeg || brew install --quiet ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: music
+          path: assets/music
 
       - name: iPhone project
         run: bash ci/ios/setup.sh
