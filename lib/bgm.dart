@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'settings.dart';
@@ -113,7 +114,7 @@ class Bgm with WidgetsBindingObserver {
     }
     if (w == null) return;
     await p.setReleaseMode(ReleaseMode.loop);
-    await p.play(AssetSource('music/${w.file}.ogg'), volume: w.level * Settings.volume);
+    await p.play(AssetSource('music/${w.file}.${defaultTargetPlatform == TargetPlatform.iOS ? 'm4a' : 'ogg'}'), volume: w.level * Settings.volume);
     _playing = w;
   }
 }

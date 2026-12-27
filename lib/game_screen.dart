@@ -1129,7 +1129,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (cam == null) return null;
     InputImageRotation? rotation;
     if (Platform.isIOS) {
-      rotation = InputImageRotationValue.fromRawValue(cam.sensorOrientation);
+      rotation = InputImageRotation.rotation0deg; // already turned to the locked orientation
     } else {
       const deviceDeg = 90; // locked to landscapeLeft
       final comp = (cam.sensorOrientation - deviceDeg + 360) % 360;

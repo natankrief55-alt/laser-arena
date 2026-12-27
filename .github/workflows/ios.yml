@@ -1,0 +1,59 @@
+name: Build iPhone test
+
+# Only from the "ios" branch or by hand, so it never touches the Android link.
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ios
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Sound converter
+        run: which ffmpeg || brew install --quiet ffmpeg
+
+      - name: iPhone project
+        run: bash ci/ios/setup.sh
+
+      - run: flutter pub get
+
+      - name: Build without signing
+        run: flutter build ios --release --no-codesign --build-number=$((44 + ${{ github.run_number }}))
+
+      - name: Pack the IPA
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          plutil -p $APP/Info.plist | grep -E 'Usage|MinimumOS|BundleIdentifier|GAD|Orientation|BundleVersion|Landscape'
+          lipo -archs $APP/Runner
+          mkdir -p out/Payload
+          cp -R $APP out/Payload/
+          (cd out && zip -qry ../laser-live.ipa Payload)
+          ls -lh laser-live.ipa
+
+      # A pre-release with a tag of its own: "latest" stays the Android version
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-test
+          target_commitish: ${{ github.sha }}
+          name: "גרסת בדיקה לאייפון"
+          body: "לא חתום. להתקנה עם AltStore Classic."
+          files: laser-live.ipa
+          prerelease: true
+          make_latest: "false"

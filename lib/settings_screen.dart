@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -273,7 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Settings.saver = v;
           FocusMode.frameRate(v);
         }, note: 'saver_d'),
-        _switch('focus_mode', FocusMode.active, (v) => FocusMode.set(v).then((_) => mounted ? setState(() {}) : null), note: 'focus_short'),
+        if (defaultTargetPlatform != TargetPlatform.iOS) _switch('focus_mode', FocusMode.active, (v) => FocusMode.set(v).then((_) => mounted ? setState(() {}) : null), note: 'focus_short'),
       ];
 
   List<Widget> _general() => [

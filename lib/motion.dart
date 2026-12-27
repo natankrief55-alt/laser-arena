@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import 'world.dart';
@@ -75,9 +76,13 @@ class Motion extends ChangeNotifier {
       }, onError: (_) => _steer()));
     } catch (_) {}
     try {
-      _subs.add(magnetometerEventStream(samplingPeriod: SensorInterval.uiInterval).listen((e) {
+      // the iPhone's raw sensor is not corrected for its own magnets (ci/ios/AppDelegate.swift)
+      final field = defaultTargetPlatform == TargetPlatform.iOS
+          ? const EventChannel('laser_arena/compass').receiveBroadcastStream().map((e) => [for (final v in e as List) (v as num).toDouble()])
+          : magnetometerEventStream(samplingPeriod: SensorInterval.uiInterval).map((e) => [e.x, e.y, e.z]);
+      _subs.add(field.listen((m) {
         hasCompass = true;
-        _mag = [e.x, e.y, e.z];
+        _mag = m;
       }, onError: (_) {}));
     } catch (_) {}
   }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -21,7 +22,8 @@ Future<void> main() async {
   if (Settings.saver) FocusMode.frameRate(true);
   await FocusMode.loadCameraAngle();
   Sfx.instance.init();
-  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);
+  // the top of the phone to the left; iOS names the same position the other way round
+  SystemChrome.setPreferredOrientations([defaultTargetPlatform == TargetPlatform.iOS ? DeviceOrientation.landscapeRight : DeviceOrientation.landscapeLeft]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const LaserArenaApp());
 }
