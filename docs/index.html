@@ -249,10 +249,10 @@ tr:hover td{background:#ffffff05}
         <p class="note" style="margin-top:14px">פרסומת אף פעם לא מופיעה באמצע משחק. פרסומת בין משחקים לא מופיעה ב-3 המשחקים הראשונים של שחקן, ולא אצל מי שקנה פרימיום. בפעם הראשונה עם חשבון אמיתי צריך גם גרסה חדשה עם מזהה האפליקציה.</p>
       </div>
       <div class="card" style="margin-top:14px">
-        <div class="top"><h2 style="margin:0">הפרסומות שלי</h2><div style="display:flex;gap:8px"><button class="ghost" id="o-add">+ פרסומת חדשה</button><button class="ok" id="save-own">שמירה ופרסום</button></div></div>
-        <div class="switch"><input type="checkbox" id="o-on"><b>להציג את הפרסומות שלי במשחק</b></div>
-        <div class="row"><div style="max-width:420px"><label>כשיש גם פרסומת של גוגל: באיזה אחוז מהפעמים להציג את שלי</label><input type="number" min="0" max="100" id="o-share"></div></div>
-        <div id="o-list"></div>
+        <div class="top"><h2 style="margin:0">הפרסומות שלי</h2><div style="display:flex;gap:8px"><button class="ghost" id="my-add">+ פרסומת חדשה</button><button class="ok" id="save-own">שמירה ופרסום</button></div></div>
+        <div class="switch"><input type="checkbox" id="my-on"><b>להציג את הפרסומות שלי במשחק</b></div>
+        <div class="row"><div style="max-width:420px"><label>כשיש גם פרסומת של גוגל: באיזה אחוז מהפעמים להציג את שלי</label><input type="number" min="0" max="100" id="my-share"></div></div>
+        <div id="my-list"></div>
         <p class="note">תמונה לרוחב, הכי טוב 1920×1080. היא נדחסת לבד. הקישור חייב להתחיל ב-https. הפרסומות מופיעות באותם מקומות ועם אותן מגבלות שלמעלה, גם כשהפרסומות של גוגל כבויות. עובד מגרסה 42 ומעלה.</p>
       </div>
       <div class="card" style="margin-top:14px"><h2>צפיות ב-7 הימים האחרונים</h2><table id="a-stats"></table></div>
@@ -548,27 +548,27 @@ $('save-ads').onclick = async () => {
 let own = {}, ownPics = {}, ownNew = {}, ownGone = [], ownSeen = {};
 function fillOwn() {
   const o = config.own; own = JSON.parse(JSON.stringify(o.list || {})); ownNew = {}; ownGone = [];
-  $('o-on').checked = !!o.on; $('o-share').value = o.share;
+  $('my-on').checked = !!o.on; $('my-share').value = o.share;
   drawOwn();
   for (const id in own) if (!ownPics[id]) db.ref('adpics/' + id).get().then((s) => { if (s.val()) { ownPics[id] = s.val(); showPic(id); } }, () => {});
 }
-const showPic = (id) => { const e = $('o-pic-' + id), p = ownNew[id] || ownPics[id]; if (!e) return; e.style.backgroundImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p || '') ? `url(${p})` : ''; e.firstElementChild.textContent = p ? '' : 'לחצו לבחירת תמונה'; };
-const showBar = (id) => { const a = own[id]; $('o-bar-' + id).innerHTML = (a.title ? `<span>${esc(a.title)}</span>` : '') + (a.url ? `<b>${esc(a.button || 'לפרטים')}</b>` : ''); };
+const showPic = (id) => { const e = $('my-pic-' + id), p = ownNew[id] || ownPics[id]; if (!e) return; e.style.backgroundImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p || '') ? `url(${p})` : ''; e.firstElementChild.textContent = p ? '' : 'לחצו לבחירת תמונה'; };
+const showBar = (id) => { const a = own[id]; $('my-bar-' + id).innerHTML = (a.title ? `<span>${esc(a.title)}</span>` : '') + (a.url ? `<b>${esc(a.button || 'לפרטים')}</b>` : ''); };
 function drawOwn() {
   const field = (id, k, name, type = 'text', more = '') => `<div><label>${name}</label><input type="${type}" data-o="${id}" data-k="${k}" value="${esc(own[id][k] ?? '')}" ${more}></div>`;
   const tick = (id, k, name) => `<label class="switch" style="color:var(--ink)"><input type="checkbox" data-o="${id}" data-k="${k}"${own[id][k] !== false ? ' checked' : ''}>${name}</label>`;
-  $('o-list').innerHTML = Object.keys(own).map((id) => `<div class="own"><div>
-      <div class="pic" id="o-pic-${id}" data-pick="${id}"><span></span><div class="bar" id="o-bar-${id}"></div></div>
-      <input type="file" accept="image/*" class="hide" id="o-file-${id}" data-file="${id}">
+  $('my-list').innerHTML = Object.keys(own).map((id) => `<div class="own"><div>
+      <div class="pic" id="my-pic-${id}" data-pick="${id}"><span></span><div class="bar" id="my-bar-${id}"></div></div>
+      <input type="file" accept="image/*" class="hide" id="my-file-${id}" data-file="${id}">
       <p class="muted">ב-30 הימים האחרונים: ${fmt((ownSeen[id] || [0])[0])} צפיות, ${fmt((ownSeen[id] || [0, 0])[1])} לחיצות</p>
       <button class="ghost" data-pick="${id}">בחירת תמונה</button> <button class="danger" data-gone="${id}">מחיקה</button></div>
     <div><div class="row">${field(id, 'name', 'שם (רק אתם רואים)')}${field(id, 'title', 'כותרת על התמונה (לא חובה)')}</div>
       <div class="row">${field(id, 'url', 'קישור (לא חובה)', 'url', 'dir="ltr" placeholder="https://"')}${field(id, 'button', 'טקסט הכפתור (ריק = לפרטים)')}</div>
       <div class="row">${field(id, 'from', 'מתאריך (ריק = מעכשיו)', 'date')}${field(id, 'to', 'עד תאריך, כולל (ריק = בלי סוף)', 'date')}${field(id, 'secs', 'שניות עד שאפשר לסגור (3 עד 30)', 'number', 'min="3" max="30"')}</div>
       <div style="display:flex;gap:22px;flex-wrap:wrap">${tick(id, 'on', 'פעילה')}${tick(id, 'between', 'בין משחקים')}${tick(id, 'reward', 'פרסומת עם פרס')}</div></div></div>`).join('') || '<p class="muted">עדיין אין פרסומות. לחצו על "פרסומת חדשה".</p>';
-  const all = (q, f) => $('o-list').querySelectorAll(q).forEach(f);
+  const all = (q, f) => $('my-list').querySelectorAll(q).forEach(f);
   all('[data-o]', (i) => i.oninput = () => { const a = own[i.dataset.o]; a[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value; showBar(i.dataset.o); });
-  all('[data-pick]', (b) => b.onclick = () => $('o-file-' + b.dataset.pick).click());
+  all('[data-pick]', (b) => b.onclick = () => $('my-file-' + b.dataset.pick).click());
   all('[data-file]', (i) => i.onchange = async () => { try { ownNew[i.dataset.file] = await shrink(i.files[0]); showPic(i.dataset.file); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', true); } });
   all('[data-gone]', (b) => b.onclick = () => { if (!confirm('למחוק את הפרסומת?')) return; delete own[b.dataset.gone]; ownGone.push(b.dataset.gone); drawOwn(); });
   for (const id in own) { showPic(id); showBar(id); }
@@ -581,7 +581,7 @@ async function shrink(file) {
   let q = .86, out; do { out = c.toDataURL('image/jpeg', q); q -= .1; } while (out.length > 470000 && q > .3);
   return out;
 }
-$('o-add').onclick = () => { own['a' + Date.now().toString(36)] = { on: true, name: '', title: '', button: '', url: '', from: '', to: '', secs: 8, between: true, reward: true, v: 0 }; drawOwn(); };
+$('my-add').onclick = () => { own['a' + Date.now().toString(36)] = { on: true, name: '', title: '', button: '', url: '', from: '', to: '', secs: 8, between: true, reward: true, v: 0 }; drawOwn(); $('my-list').lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
 $('save-own').onclick = async () => {
   for (const id in own) {
     const a = own[id], name = a.name || a.title || 'בלי שם'; a.url = (a.url || '').trim(); a.secs = Math.min(30, Math.max(3, Math.round(a.secs || 8)));
@@ -592,7 +592,7 @@ $('save-own').onclick = async () => {
   $('save-own').disabled = true;
   try {
     for (const id of Object.keys(ownNew)) { if (own[id]) { await db.ref('adpics/' + id).set(ownNew[id]); ownPics[id] = ownNew[id]; own[id].v = Date.now(); } delete ownNew[id]; }
-    const o = { on: $('o-on').checked, share: Math.min(100, Math.max(0, num('o-share'))), list: own };
+    const o = { on: $('my-on').checked, share: Math.min(100, Math.max(0, num('my-share'))), list: own };
     await db.ref('config/own').set(o); config.own = JSON.parse(JSON.stringify(o));
     for (const id of ownGone.splice(0)) await db.ref('adpics/' + id).remove();
     drawOwn(); toast('נשמר ופורסם לכל השחקנים ✓');
