@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibration/vibration.dart';
 
+import 'honour.dart';
 import 'i18n.dart';
+import 'insights.dart';
 
 /// Player preferences kept on the device.
 class Settings {
@@ -17,6 +19,7 @@ class Settings {
   static double get effects => volume * sfxLevel;
   static bool lefty = false; // FIRE on the left
   static double buttonSize = 1, buttonAlpha = 1, buzz = 1;
+  static bool share = false; // crash reports and usage numbers may be sent
   static bool saver = false; // fewer moving things and frames
   static bool turned = true; // already knows that the gun can be turned
   static int laser = 0;
@@ -60,6 +63,7 @@ class Settings {
     buttonAlpha = d('buttonAlpha', 1, .3, 1);
     buzz = d('buzz', 1, .2, 1);
     saver = p.getBool('saver') ?? false;
+    share = p.getBool('share') ?? Insights.allowedAtFirst(Honour.country);
     turned = p.getBool('turned') ?? false;
     frame = p.getString('frame') ?? '';
     win = p.getString('win') ?? '';
@@ -89,6 +93,7 @@ class Settings {
     await p.setDouble('buttonAlpha', buttonAlpha);
     await p.setDouble('buzz', buzz);
     await p.setBool('saver', saver);
+    await p.setBool('share', share);
     await p.setString('frame', frame);
     await p.setString('win', win);
   }

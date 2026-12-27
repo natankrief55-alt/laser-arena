@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'bgm.dart';
 import 'game_screen.dart';
+import 'honour.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
@@ -146,6 +147,7 @@ class _RoomScreenState extends State<RoomScreen> {
                       Text(t('same_shirt', [clash.map((c) => shirtColors[c].name).join(', ')]), maxLines: 2, style: rubik(12, color: const Color(0xFFFFD34D), w: FontWeight.w700)),
                   ]),
                 ),
+                const SizedBox(width: 14),
                 SizedBox(
                   width: 250,
                   child: s.isHost
@@ -222,7 +224,9 @@ class _RoomScreenState extends State<RoomScreen> {
             Row(children: [
               SlotNumber((i + 1).toString().padLeft(2, '0'), size: 46),
               const Spacer(),
+              StreakTag(p.streak),
               if (isHost) const Icon(Icons.workspace_premium, color: Color(0xFFFFD34D), size: 20),
+              RankBadge(p.xp, size: 30),
             ]),
             Text(p.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: title(17)),
             Row(children: [

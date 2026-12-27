@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'insights.dart';
 import 'match.dart';
 import 'own_ads.dart';
 import 'season.dart';
@@ -289,6 +290,7 @@ class Ads {
       _lastAd = _now;
       await _save();
       _count(s.name);
+      Insights.event('ad_reward', {'place': s.name});
     }
     prepare();
     version.value++;
@@ -357,6 +359,7 @@ class Ads {
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       }
       _count('between');
+      Insights.event('ad_between');
     } catch (_) {
     } finally {
       showing = false;
@@ -367,8 +370,10 @@ class Ads {
   static void _count(String what) {
     if (fake != null) return;
     final d = clock().toUtc(), day = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    // counted up on the server: players may not read these numbers, so a
+    // transaction would be refused
     try {
-      Net.db.ref('stats/ads/$day/$what').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1)).then((_) {}, onError: (_) {});
+      Net.db.ref('stats/ads/$day/$what').set(ServerValue.increment(1)).then((_) {}, onError: (_) {});
     } catch (_) {}
   }
 

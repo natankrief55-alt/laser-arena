@@ -1,0 +1,1 @@
+Rank badges: made for this game in Blender (ci/real/medals.py). Light: Poly Haven (polyhaven.com), CC0 1.0.

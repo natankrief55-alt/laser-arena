@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'ads.dart';
 import 'gear.dart';
+import 'honour.dart';
 import 'hud.dart';
 import 'i18n.dart';
+import 'progress.dart';
 import 'reveal.dart';
 import 'season.dart';
 import 'ui.dart';
@@ -34,6 +36,12 @@ Reward xpReward(int n) => Reward(
       title: '\u200E+$n XP',
       color: _acid,
     );
+
+/// A rank that was just reached.
+Reward rankReward(int xp) {
+  final r = Progress.rankOf(xp);
+  return Reward(picture: Image.asset(RankBadge.picture(r), fit: BoxFit.contain, filterQuality: FilterQuality.medium), title: t('rank_${Progress.ranks[r]}'), note: t('new_rank'), color: Progress.colors[r], special: true);
+}
 
 /// Watch an ad, then get something. Not there at all while it is not allowed
 /// or no ad is waiting, so nobody presses for nothing.

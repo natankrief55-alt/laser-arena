@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'gear.dart';
+import 'insights.dart';
 import 'remote_config.dart';
 import 'signature.dart';
 
@@ -135,6 +136,7 @@ class Wallet {
     if (coins.value < price || (once != null && owns(once))) return false;
     coins.value -= price;
     what.forEach((g, n) => _stock[g.name] = stock(g) + n);
+    if (price > 0) Insights.event('coins_spent', {'item': once ?? what.keys.first.name, 'coins': price});
     if (once != null) _owned.add(once);
     await _save();
     return true;
@@ -157,6 +159,7 @@ class Wallet {
     if (p == null || coins.value < p) return false;
     coins.value -= p;
     _level[s.id] = level(s) + 1;
+    Insights.event('coins_spent', {'item': 'up_${s.id}', 'coins': p});
     await _save();
     return true;
   }
@@ -183,6 +186,7 @@ class Wallet {
     if (coins.value < price) return false;
     coins.value -= price;
     _owned.add(id);
+    Insights.event('coins_spent', {'item': id, 'coins': price});
     await _save();
     return true;
   }

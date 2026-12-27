@@ -13,6 +13,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'hud.dart';
 import 'i18n.dart';
+import 'insights.dart';
 import 'combat.dart';
 import 'geo.dart';
 import 'progress.dart';
@@ -27,6 +28,7 @@ import 'bgm.dart';
 import 'focus_mode.dart';
 import 'fx.dart';
 import 'gear.dart';
+import 'honour.dart';
 import 'perks.dart';
 import 'loadout_screen.dart';
 import 'signature.dart';
@@ -214,7 +216,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   StreamSubscription<MatchEvent>? _evSub;
   double _hurtT = 1; // damage flash progress
   double _hurtAmt = 0.3;
-  final List<({String from, String to, String weapon, DateTime at})> _feed = [];
+  final List<({String from, String to, String weapon, DateTime at, bool revenge, int run, bool mine})> _feed = [];
+  final _feats = Feats();
   double _respawnPoll = 0;
   GeoTracker? _geo;
   double? _hitDir; // relative bearing of the last shooter, degrees
@@ -298,7 +301,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       _say(t('$gren${e.kill ? 'killed_by' : 'hit_by'}', [_nameOf(e.from)]), kHudRed);
     }
     if (e.kill) {
-      _feed.insert(0, (from: _nameOf(e.from), to: _nameOf(e.to), weapon: e.weapon, at: DateTime.now()));
+      final f = _feats.kill(e.from, e.to, s.myId);
+      _feed.insert(0, (from: _nameOf(e.from), to: _nameOf(e.to), weapon: e.weapon, at: DateTime.now(), revenge: f.revenge, run: f.run, mine: e.from == s.myId || e.to == s.myId));
       if (_feed.length > 4) _feed.removeLast();
     }
   }
@@ -635,6 +639,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       hp: _soloHp / DroneDrill.maxHp, guarded: run.guarded?.hp ?? 1, secs: run.time, heads: _heads, hits: _hits, shots: _shots, hostagesHit: run.hostagesHit, killed: _soloKilled);
     final pay = run.lost == null ? Ops.won(op, r) : null;
     if (pay == null) Ops.lost(op);
+    Insights.event('mission_end', {'mission': op.id, 'won': pay == null ? 0 : 1});
     _seasonWon = Season.played({'solo': _soloKilled, 'head': _heads, if (pay != null) 'ops': 1}, _soloKilled * 4 + (pay == null ? 0 : 30), solo: true) + (Season.on ? pay?.xp ?? 0 : 0);
     Season.bonus(pay?.xp ?? 0);
     _coinsWon = _bonusPaid + (pay?.coins ?? 0) + Season.missionCoins;
@@ -659,6 +664,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   }
 
   void _saveBest() {
+    Insights.event('survival_end', {'kind': _sol ? 'soldiers' : 'drones', 'wave': _sol ? _troop.wave : _drill.wave});
     if (widget.trial != null || widget.op != null) return;
     // also sent when it is only as good: the last time there may have been no network
     if (_soloWave > 0 && _soloWave >= _bestWave) Standings.survived(name: widget.playerName, wave: _soloWave, soldiers: _sol);
@@ -804,10 +810,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       final me = _s!.me;
       if (me != null) {
         final won = _s!.winner == _s!.myId || (_s!.teams && _s!.winner == me.team);
-        Standings.record(name: me.name, kills: me.kills, hits: me.hits, won: won);
+        Insights.event('match_end', {'mode': _s!.mode.name, 'players': _s!.players.length, 'won': won ? 1 : 0});
         _stopFire();
-        _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won);
+        _xpWon = Progress.forMatch(kills: me.kills, hits: _paidHits(me), won: won, revenges: _feats.revenges);
+        final before = Progress.rankOf(Progress.xp.value);
         Progress.add(_xpWon);
+        Honour.ended(won: won, others: [for (final p in _s!.players.values) if (p.id != me.id) p.id]);
+        Standings.record(name: me.name, kills: me.kills, hits: me.hits, won: won);
+        if (Progress.rankOf(Progress.xp.value) > before) _promoted();
         _seasonWon = Season.played({'match': 1, 'kill': me.kills, 'win': won ? 1 : 0, 'hit': _hits, 'head': _heads}, _xpWon);
         _s!.finish(shots: _shots, landed: _hits, heads: _heads).catchError((_) {});
         _coinsWon = Season.missionCoins + Wallet.earn(_paid(me, won));
@@ -1095,7 +1105,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         final w = _who(t);
         if (w.id == null || w.sure == Sure.out) continue;
         seen.add(w.id!);
-        out.add(Mark.seen(Rect.fromPoints(at(t.body.topLeft), at(t.body.bottomRight)), _nameOf(w.id!), enemy: w.sure == Sure.enemy));
+        out.add(Mark.seen(Rect.fromPoints(at(t.body.topLeft), at(t.body.bottomRight)), w.id == _feats.owed(s.myId) ? tr('pay_back', [_nameOf(w.id!)]) : _nameOf(w.id!), enemy: w.sure == Sure.enemy));
       }
     }
     final mine = _geo?.last, now = DateTime.now().millisecondsSinceEpoch;
@@ -1418,9 +1428,22 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       s.hit(to: e.key, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code, beam: Settings.laser).then((kill) {
         if (kill && mounted) {
           _hitMarker(true, b.zone == HitZone.head);
-          _say('${tr('eliminated')}  ${_nameOf(e.key)}', kHudRed);
+          _tookDown(e.key);
         }
       }).catchError((_) {});
+    }
+  }
+
+  /// I took somebody down: more than a kill when it pays back, or goes on.
+  void _tookDown(String id) {
+    final f = _feats.mine, name = _nameOf(id);
+    if (f.revenge) {
+      _say(t('revenge_kill', [name]), kHudGold);
+      Sfx.instance.play('reveal', volume: .7);
+    } else if (f.run >= 3) {
+      _say(t('kill_run', [f.run]), kHudGold);
+    } else {
+      _say('${tr('eliminated')}  $name', kHudRed);
     }
   }
 
@@ -1439,6 +1462,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _freshMatch() {
     _openedAt = DateTime.now();
     _nemesis = null;
+    _feats.clear();
     _shots = _hits = _heads = 0;
     _grenades = Store.grenadesPerLife;
     _book.clear();
@@ -1452,6 +1476,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     }
     Future.delayed(const Duration(milliseconds: 3000), () => mounted ? Sfx.instance.play('kill') : null);
   }
+
+  /// A new rank is shown like any other thing that was won.
+  void _promoted() => Future.delayed(const Duration(milliseconds: 2600), () {
+        if (mounted && _s?.state == 'ended') showReveal(context, [rankReward(Progress.xp.value)]);
+      });
 
   void _hitMarker(bool kill, [bool head = false]) {
     Sfx.instance.play(head ? 'hit_head' : 'hit_body');
@@ -1828,7 +1857,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         s.hit(to: e.key, zone: HitZone.body, damage: dmg, weapon: 'GRENADE').then((kill) {
           if (kill && mounted) {
             _hitMarker(true);
-            _say('${t('eliminated')}  ${_nameOf(e.key)}', kHudRed);
+            _tookDown(e.key);
           }
         }).catchError((_) {});
       }
@@ -1896,9 +1925,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       headline: s.winner == null ? '' : (s.teams ? t(s.winner == 'A' ? 'reds_won' : 'blues_won') : t('won', [s.players[s.winner]?.name ?? ''])),
       players: [
         for (final p in list)
-          VictoryRow(name: p.name, me: p.id == s.myId, onPodium: !s.teams || p.team == s.winner, score: p.score(s.mode), kills: p.kills, hits: p.hits, deaths: p.deaths, accuracy: p.accuracy, byKills: s.mode == GameMode.hp, frame: p.frame),
+          VictoryRow(name: p.name, me: p.id == s.myId, onPodium: !s.teams || p.team == s.winner, score: p.score(s.mode), kills: p.kills, hits: p.hits, deaths: p.deaths, accuracy: p.accuracy, byKills: s.mode == GameMode.hp, frame: p.frame, xp: p.xp, streak: p.streak),
       ],
       nemesis: foe?.name,
+      revenges: _feats.revenges,
+      run: _feats.bestRun,
+      winRun: won ? Honour.streak : 0,
       xpWon: _xpWon,
       xp: Progress.xp.value,
       coins: _coinsWon,
@@ -2002,7 +2034,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final acc = _shots == 0 ? 0 : (_hits * 100 / _shots).round();
     final secs = _played.round();
     return Container(
-      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0E2A5C), Color(0xFF173B7A)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B0F15),
+        image: DecorationImage(image: AssetImage(_sol ? 'assets/menu/solo.webp' : 'assets/menu/drones.webp'), fit: BoxFit.cover, alignment: const Alignment(0, -.3), colorFilter: const ColorFilter.mode(Color(0xD90A0E14), BlendMode.srcOver)),
+      ),
       padding: const EdgeInsets.fromLTRB(40, 30, 40, 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(t('drill_done'), style: teko(46 * Lang.k).copyWith(fontStyle: FontStyle.italic)),
@@ -2011,9 +2046,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
           child: Row(children: [
             Expanded(
               flex: 3,
-              child: Container(
-                decoration: BoxDecoration(color: const Color(0x33000000), border: Border.all(color: const Color(0x33FFFFFF))),
-                child: Image.asset(weapon.thumb, fit: BoxFit.contain),
+              child: DecoratedBox(
+                decoration: const BoxDecoration(gradient: RadialGradient(radius: .7, colors: [Color(0x2EFFFFFF), Color(0x00FFFFFF)])), // light behind the gun
+                child: Image.asset(weapon.thumb, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
               ),
             ),
             const SizedBox(width: 28),
@@ -2191,7 +2226,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
                   child: _ScoreBoard(session: _s!),
                 ),
                 for (final f in _feed.take(2))
-                  Padding(padding: const EdgeInsets.only(top: 3), child: KillLine(from: f.from, to: f.to, weapon: f.weapon)),
+                  Padding(padding: const EdgeInsets.only(top: 3), child: KillLine(from: f.from, to: f.to, weapon: f.weapon, revenge: f.revenge, run: f.run, mine: f.mine)),
               ]),
             ),
           ),
@@ -2555,7 +2590,9 @@ class _GrenadeIcon extends CustomPainter {
 /// Who took down whom, with a picture of what did it.
 class KillLine extends StatelessWidget {
   final String from, to, weapon;
-  const KillLine({super.key, required this.from, required this.to, required this.weapon});
+  final bool revenge, mine;
+  final int run; // kills of the first one without falling
+  const KillLine({super.key, required this.from, required this.to, required this.weapon, this.revenge = false, this.mine = false, this.run = 0});
 
   static String? picture(String code) {
     if (code == 'GRENADE') return Gear.frag.image;
@@ -2570,9 +2607,11 @@ class KillLine extends StatelessWidget {
     final pic = picture(weapon), rare = Signature.byCode(weapon);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(color: const Color(0x66000000), borderRadius: BorderRadius.circular(3), border: rare == null ? null : Border.all(color: rare.color.withValues(alpha: .8))),
+      decoration: BoxDecoration(color: mine ? const Color(0xA6101820) : const Color(0x66000000), borderRadius: BorderRadius.circular(3), border: rare == null ? null : Border.all(color: rare.color.withValues(alpha: .8))),
       child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+        if (revenge) Padding(padding: const EdgeInsets.only(right: 7), child: Text(t('revenge'), style: style.copyWith(color: kHudGold, fontSize: 11))),
         Text(from, style: style),
+        if (run >= 3) Padding(padding: const EdgeInsets.only(left: 4), child: StreakTag(run, size: 13)),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: pic == null ? Text('▸', style: style) : Image.asset(pic, height: 18, width: 46, fit: BoxFit.contain)),
         Text(to, style: style),
       ]),

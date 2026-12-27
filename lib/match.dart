@@ -10,8 +10,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'combat.dart';
 import 'firebase_config.dart';
 import 'gear.dart';
+import 'honour.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
+import 'progress.dart';
 import 'remote_config.dart';
 import 'settings.dart';
 import 'signature.dart';
@@ -24,11 +26,21 @@ class Net {
   static late String myId;
   static String get myIdOrEmpty => _ready ? myId : '';
 
+  static Future<void>? _app;
+
+  /// Several parts of the game start with this; it happens once.
+  static Future<void> app() => _app ??= _start().catchError((Object e) {
+        _app = null;
+        throw e;
+      });
+
+  static Future<void> _start() async {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: firebaseOptions);
+  }
+
   static Future<void> init() async {
     if (_ready) return;
-    if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp(options: firebaseOptions);
-    }
+    await app();
     db = FirebaseDatabase.instanceFor(app: Firebase.app(), databaseURL: firebaseOptions.databaseURL);
     final p = await SharedPreferences.getInstance();
     // A real (anonymous) account per device, so the database rules can make
@@ -80,6 +92,7 @@ class PlayerState {
   final int locTs;
   final bool again; // wants a rematch
   final bool busy; // watching an ad: the next match waits
+  final int xp, streak; // their rank, and wins in a row
   final int shots, landed, heads; // written by the player when the match ends
 
   PlayerState({
@@ -101,6 +114,8 @@ class PlayerState {
     this.locTs = 0,
     this.again = false,
     this.busy = false,
+    this.xp = 0,
+    this.streak = 0,
     this.shots = 0,
     this.landed = 0,
     this.heads = 0,
@@ -125,6 +140,8 @@ class PlayerState {
         hp: ((m['hp'] ?? Combat.hp) as num).toDouble(),
         again: m['again'] == true,
         busy: m['busy'] == true,
+        xp: ((m['xp'] ?? 0) as num).toInt(),
+        streak: ((m['streak'] ?? 0) as num).toInt(),
         shield: ((m['shield'] ?? 0) as num).toDouble(),
         worn: '${m['worn'] ?? ''}'.split(',').where((x) => x.isNotEmpty).toList(),
         frame: '${m['frame'] ?? ''}',
@@ -203,6 +220,8 @@ class MatchSession extends ChangeNotifier {
         'worn': Loadout.worn.join(','),
         'frame': Settings.frame,
         'win': Settings.win,
+        'xp': Progress.xp.value,
+        'streak': Honour.streak,
       };
 
   static Future<MatchSession> create({
@@ -251,7 +270,7 @@ class MatchSession extends ChangeNotifier {
     final b = ps.length - a;
     final existing = ps[Net.myId];
     if (existing is Map) {
-      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win});
+      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win, 'xp': Progress.xp.value, 'streak': Honour.streak});
     } else {
       await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
     }
@@ -262,6 +281,7 @@ class MatchSession extends ChangeNotifier {
   Future<void> _connect() async {
     final meRef = room.child('players/${Net.myId}');
     await meRef.child('online').onDisconnect().set(false);
+    await meRef.child('loc').onDisconnect().remove(); // nobody's place stays behind
     _roomSub = room.onValue.listen((e) {
       final v = e.snapshot.value;
       if (v is! Map) {
@@ -331,7 +351,7 @@ class MatchSession extends ChangeNotifier {
   }
 
   /// My own numbers, for the results screen.
-  Future<void> finish({required int shots, required int landed, required int heads}) => meRef.update({'shots': shots, 'landed': landed, 'heads': heads});
+  Future<void> finish({required int shots, required int landed, required int heads}) => meRef.update({'shots': shots, 'landed': landed, 'heads': heads, 'xp': Progress.xp.value, 'streak': Honour.streak});
 
   /// Somebody else is watching an ad right now; nothing starts over it.
   bool get waiting => players.values.any((p) => p.online && p.busy && p.id != myId);
@@ -496,20 +516,57 @@ class MatchSession extends ChangeNotifier {
 }
 
 
+enum Circle { world, country, friends }
+
 /// All-time standings shared by every player (top 50 shown in the app).
 class Standings {
   static Future<void> record({required String name, required int kills, required int hits, required bool won}) async {
     try {
       await Net.init();
-      await Net.db.ref('leaderboard/${Net.myId}').update({
+      final me = Net.db.ref('leaderboard/${Net.myId}'), rare = Loadout.wornOn(Loadout.selected);
+      await me.update({
         'name': name,
+        'xp': Progress.xp.value,
+        'best': Honour.best,
+        'streak': Honour.streak,
+        'gun': rare?.id ?? weapons[Loadout.selected].id,
+        'frame': Settings.frame,
         'kills': ServerValue.increment(kills),
         'hits': ServerValue.increment(hits),
         'wins': ServerValue.increment(won ? 1 : 0),
         'matches': ServerValue.increment(1),
         'ts': ServerValue.timestamp,
       });
+      final all = (await me.child('kills').get()).value;
+      if (Honour.country.isNotEmpty && all is num) await me.child(_near['kills']!).set(Honour.placed(Honour.country, all.toInt()));
     } catch (_) {}
+  }
+
+  /// At start-up: my line shows the rank, gun and country of today, also for
+  /// players from before there were any. Never makes a new line.
+  static Future<void> refresh() async {
+    final m = await mine();
+    if (m == null) return;
+    final rare = Loadout.wornOn(Loadout.selected);
+    await Net.db.ref('leaderboard/${Net.myId}').update({
+      'xp': Progress.xp.value,
+      'gun': rare?.id ?? weapons[Loadout.selected].id,
+      'frame': Settings.frame,
+      if (Honour.country.isNotEmpty)
+        for (final e in _near.entries)
+          if (m[e.key] is num) e.value: Honour.placed(Honour.country, (m[e.key] as num).toInt()),
+    });
+  }
+
+  /// My own line, for my card.
+  static Future<Map?> mine() async {
+    try {
+      await Net.init();
+      final v = (await Net.db.ref('leaderboard/${Net.myId}').get().timeout(const Duration(seconds: 8))).value;
+      return v is Map ? v : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// A personal best in endless survival, for the table everyone sees.
@@ -519,19 +576,33 @@ class Standings {
       final me = Net.db.ref('leaderboard/${Net.myId}'), key = soldiers ? 'waveS' : 'waveD';
       final old = (await me.child(key).get()).value;
       if (old is num && old >= wave) return true;
-      await me.update({'name': name, key: wave, 'waveTs': ServerValue.timestamp});
+      await me.update({'name': name, key: wave, 'waveTs': ServerValue.timestamp, if (Honour.country.isNotEmpty) _near[key]!: Honour.placed(Honour.country, wave)});
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  /// The best fifty by [by]: kills, or the best wave (waveS, waveD).
-  static Future<List<Map<String, dynamic>>> top([String by = 'kills']) async {
+  /// The same numbers with the country in front, to sort one country alone.
+  static const _near = {'kills': 'ck', 'waveS': 'cs', 'waveD': 'cd'};
+
+  /// The best fifty by [by]: kills, or the best wave (waveS, waveD); in the
+  /// world, in this country, or among the people met in a room.
+  static Future<List<Map<String, dynamic>>> top([String by = 'kills', Circle circle = Circle.world]) async {
     await Net.init();
-    final snap = await Net.db.ref('leaderboard').orderByChild(by).limitToLast(50).get();
+    final all = Net.db.ref('leaderboard');
+    final Object? v;
+    if (circle == Circle.friends) {
+      final ids = [Net.myId, ...Honour.friends];
+      final got = await Future.wait(ids.map((id) => all.child(id).get()));
+      v = {for (var i = 0; i < ids.length; i++) if (got[i].value is Map) ids[i]: got[i].value};
+    } else if (circle == Circle.country) {
+      final cc = Honour.country;
+      v = cc.isEmpty ? null : (await all.orderByChild(_near[by]!).startAt('${cc}_').endAt('${cc}_~').limitToLast(50).once()).snapshot.value; // once(): also works where the index is not published yet
+    } else {
+      v = (await all.orderByChild(by).limitToLast(50).get()).value;
+    }
     final out = <Map<String, dynamic>>[];
-    final v = snap.value;
     if (v is Map) {
       v.forEach((k, p) {
         if (p is Map) {
@@ -542,6 +613,8 @@ class Standings {
             'wins': ((p['wins'] ?? 0) as num).toInt(),
             'hits': ((p['hits'] ?? 0) as num).toInt(),
             'matches': ((p['matches'] ?? 0) as num).toInt(),
+            for (final k in const ['xp', 'best', 'streak']) k: ((p[k] ?? 0) as num).toInt(),
+            for (final k in const ['gun', 'frame']) k: '${p[k] ?? ''}',
             if (by != 'kills') by: ((p[by] ?? 0) as num).toInt(),
           });
         }

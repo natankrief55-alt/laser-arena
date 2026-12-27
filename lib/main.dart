@@ -5,6 +5,7 @@ import 'bgm.dart';
 import 'hud.dart';
 import 'focus_mode.dart';
 import 'i18n.dart';
+import 'insights.dart';
 import 'language_screen.dart';
 import 'own_ads.dart';
 import 'settings.dart';
@@ -14,6 +15,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Lang.load();
   await Settings.load();
+  Insights.start(); // on its own, the game does not wait for it
   await Bgm.setup();
   await FocusMode.load();
   if (Settings.saver) FocusMode.frameRate(true);

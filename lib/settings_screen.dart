@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'ads.dart';
 import 'bgm.dart';
 import 'focus_mode.dart';
 import 'hud.dart';
 import 'i18n.dart';
+import 'insights.dart';
 import 'language_screen.dart';
 import 'remote_config.dart';
 import 'season_screen.dart';
@@ -300,6 +303,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ? const SizedBox.shrink()
               : Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: Ads.privacy, child: Text(t('av_choices')))),
         ),
+        _switch('share', Settings.share, (v) {
+          Settings.share = v;
+          Insights.apply();
+        }, note: 'share_d'),
+        Wrap(spacing: 8, children: [
+          TextButton(onPressed: () => launchUrl(Uri.parse('https://natankrief55-alt.github.io/laser-arena/privacy.html'), mode: LaunchMode.externalApplication).catchError((_) => false), child: Text(t('policy'))),
+          TextButton(onPressed: _erase, child: Text(t('erase'), style: const TextStyle(color: Color(0xFFFF7A6B)))),
+        ]),
         const SizedBox(height: 16),
         _head('report'),
         TextField(
@@ -318,6 +329,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Expanded(child: Text(_sent, style: rubik(13, color: kMint))),
         ]),
       ];
+
+  /// Everything about this player goes, from the server and from the phone.
+  Future<void> _erase() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kPanel,
+        shape: const RoundedRectangleBorder(),
+        title: Text(t('erase'), style: rubik(20)),
+        content: SizedBox(width: 420, child: Text(t('erase_d'), style: rubik(14, w: FontWeight.w400))),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(t('cancel'))),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB3261E), foregroundColor: Colors.white), onPressed: () => Navigator.of(ctx).pop(true), child: Text(t('erase_yes'))),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    final ok = await RC.erase();
+    if (!mounted) return;
+    if (!ok) return setState(() => _sent = t('conn_err'));
+    SystemNavigator.pop();
+  }
 
   Future<void> _send() async {
     FocusScope.of(context).unfocus();

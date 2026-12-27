@@ -13,6 +13,8 @@ class Progress {
   // config/rewards
   static int perKill = 40, perHit = 4, win = 150, play = 60;
 
+  static const perRevenge = 25;
+
   static const ranks = ['bronze', 'silver', 'gold', 'platinum', 'diamond', 'master', 'legend'];
   static const _from = [0, 1500, 5000, 12000, 25000, 50000, 100000];
   static const colors = [Color(0xFFC98B5A), Color(0xFFC5D0DA), Color(0xFFFFC44D), Color(0xFF7FE3E0), Color(0xFF6FA8FF), Color(0xFFC07BFF), Color(0xFFFF5B4A)];
@@ -29,7 +31,7 @@ class Progress {
 
   static int? missing(int x) => rankOf(x) == ranks.length - 1 ? null : _from[rankOf(x) + 1] - x;
 
-  static int forMatch({required int kills, required int hits, required bool won}) => math.min(1500, kills * perKill + hits * perHit + (won ? win : 0) + play);
+  static int forMatch({required int kills, required int hits, required bool won, int revenges = 0}) => math.min(1500, kills * perKill + revenges * perRevenge + hits * perHit + (won ? win : 0) + play);
 
   static Future<void> add(int n) async {
     if (n <= 0) return;

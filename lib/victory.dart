@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'ad_view.dart';
+import 'honour.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'progress.dart';
@@ -16,7 +17,8 @@ class VictoryRow {
   final int score, kills, hits, deaths;
   final int? accuracy;
   final String frame;
-  const VictoryRow({required this.name, required this.me, required this.onPodium, required this.score, required this.kills, required this.hits, required this.deaths, this.accuracy, this.byKills = true, this.frame = ''});
+  final int xp, streak;
+  const VictoryRow({required this.name, required this.me, required this.onPodium, required this.score, required this.kills, required this.hits, required this.deaths, this.accuracy, this.byKills = true, this.frame = '', this.xp = 0, this.streak = 0});
 }
 
 /// The end of a match: the best stand on the podium, everyone sees it, and
@@ -27,6 +29,7 @@ class VictoryScreen extends StatefulWidget {
   final List<VictoryRow> players; // best first
   final String? nemesis;
   final int xpWon, xp, coins, want, all, seasonWon;
+  final int revenges, run, winRun; // paid back, most kills in one life, wins in a row
   final String win; // how the winner celebrates
   final VoidCallback onRematch, onRoom;
   final VoidCallback? onStartNow;
@@ -41,6 +44,9 @@ class VictoryScreen extends StatefulWidget {
     required this.xp,
     required this.coins,
     this.seasonWon = 0,
+    this.revenges = 0,
+    this.run = 0,
+    this.winRun = 0,
     this.win = '',
     required this.asked,
     required this.want,
@@ -120,7 +126,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
             opacity: panel,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(height: math.min(66 * Lang.k, size.height * .16), child: FittedBox(child: Text(t(w.won ? 'victory' : 'defeat'), style: teko(72 * Lang.k, color: tint).copyWith(fontStyle: FontStyle.italic, height: .92)))),
-              Text(w.won ? t('your_arena') : (w.nemesis == null ? w.headline : t('took_down', [w.nemesis!])), textAlign: TextAlign.center, textDirection: Lang.direction, maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(14)),
+              if (_feats().isNotEmpty) _honours() else Text(w.won ? t('your_arena') : (w.nemesis == null ? w.headline : t('took_down', [w.nemesis!])), textAlign: TextAlign.center, textDirection: Lang.direction, maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(14)),
               const SizedBox(height: 8),
               if (mvp != null && size.height > 380) _mvp(mvp),
               const SizedBox(height: 5),
@@ -145,11 +151,32 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
           border: Border(bottom: BorderSide(color: p.me ? kHudGreen : const [kHudGold, Color(0xFFC5D0DA), Color(0xFFC98B5A)][i], width: 2)),
         ),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          RankBadge(p.xp, size: 20),
+          const SizedBox(width: 3),
           Flexible(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: rubik(12, color: p.me ? kHudGreen : kHudWhite))),
           const SizedBox(width: 6),
           Text('${p.score}', style: teko(18, color: kHudGold).copyWith(height: 1.1)),
         ]),
       ));
+
+  List<String> _feats() => [
+        if (widget.winRun >= 2) t('win_run', [widget.winRun]),
+        if (widget.run >= 3) t('kill_run', [widget.run]),
+        if (widget.revenges > 0) t('paid_back', [widget.revenges]),
+      ];
+
+  Widget _honours() => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(textDirection: Lang.direction, children: [
+          for (final s in _feats())
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0x66FF7A1A), Color(0x33FFC44D)]), border: Border.all(color: const Color(0x99FFC44D))),
+              child: Text(s, textDirection: Lang.direction, style: rubik(12, color: const Color(0xFFFFE2A6))),
+            ),
+        ]),
+      );
 
   Widget _mvp(VictoryRow p) => Container(
         padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
@@ -182,7 +209,7 @@ class _VictoryScreenState extends State<VictoryScreen> with SingleTickerProvider
     final x = (w.xp - w.xpWon * (1 - k)).round().clamp(0, 1 << 30), r = Progress.rankOf(x), col = Progress.colors[r];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Icon(Icons.military_tech, color: col, size: 20),
+        RankBadge(x, size: 24),
         const SizedBox(width: 4),
         Expanded(child: Text(t('rank_${Progress.ranks[r]}'), style: rubik(13, color: col))),
         Text('+${(w.xpWon * k).round()} XP', textDirection: TextDirection.ltr, style: teko(19, color: kHudGreen).copyWith(height: 1.1)),

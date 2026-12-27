@@ -64,6 +64,8 @@ jobs:
           grep -q ACCESS_NOTIFICATION_POLICY $M || sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <application\n        android:appCategory="game"#' $M
           # AdMob: this file holds Google's public sample app until there is a real account
           grep -q gms.ads.APPLICATION_ID $M || sed -i "s#</application>#<meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"$(cat ci/android/admob_app_id.txt)\"/>\n    </application>#" $M
+          # crash reports and statistics stay off until the game itself turns them on (Insights)
+          grep -q firebase_crashlytics $M || sed -i 's#</application>#<meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/>\n    <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false"/>\n    <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false"/>\n    </application>#' $M
           grep -n APPLICATION_ID $M
           grep -n 'CrashApp' $M
           F=android/app/build.gradle.kts

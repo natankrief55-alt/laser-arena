@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the google-services and Crashlytics build plugins would write. Same public
+     identifiers as lib/firebase_config.dart; the code is not shrunk, so there is no mapping file. -->
+<resources>
+    <string name="google_app_id" translatable="false">1:280215958773:android:a0810113be0197a3e4c1bc</string>
+    <string name="gcm_defaultSenderId" translatable="false">280215958773</string>
+    <string name="google_api_key" translatable="false">AIzaSyAaVfXklxynrwv_ZFu-oW3mJic-E0zGcc4</string>
+    <string name="project_id" translatable="false">laser-arena-85348</string>
+    <string name="firebase_database_url" translatable="false">https://laser-arena-85348-default-rtdb.europe-west1.firebasedatabase.app</string>
+    <string name="google_storage_bucket" translatable="false">laser-arena-85348.firebasestorage.app</string>
+    <string name="com.google.firebase.crashlytics.mapping_file_id" translatable="false">00000000000000000000000000000000</string>
+</resources>

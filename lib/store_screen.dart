@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'ad_view.dart';
@@ -5,11 +7,13 @@ import 'ads.dart';
 import 'gear.dart';
 import 'hud.dart';
 import 'i18n.dart';
+import 'insights.dart';
 import 'loadout_screen.dart';
 import 'remote_config.dart';
 import 'reveal.dart';
 import 'season.dart';
 import 'settings.dart';
+import 'shop.dart';
 import 'signature.dart';
 import 'store.dart';
 import 'token.dart';
@@ -35,6 +39,23 @@ class _StoreTabState extends State<StoreTab> {
   late StoreSection _at = widget.start;
   Gear _gear = Gear.smoke;
   Signature _gun = Signature.all.first;
+
+  late final StreamSubscription _ends = Shop.ends.listen((e) {
+    if (mounted && e != ShopEnd.cancelled) _tell(t(e == ShopEnd.waiting ? 'pay_wait' : 'pay_fail'));
+  });
+
+  
+  void initState() {
+    super.initState();
+    _ends;
+    if (Shop.version.value == 0) Shop.start();
+  }
+
+  
+  void dispose() {
+    _ends.cancel();
+    super.dispose();
+  }
 
   void _tell(String s) => ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -105,7 +126,10 @@ class _StoreTabState extends State<StoreTab> {
           child: ListView(padding: EdgeInsets.zero, children: [
             for (final s in StoreSection.values)
               Tap(
-                onTap: () => setState(() => _at = s),
+                onTap: () => setState(() {
+                  _at = s;
+                  Insights.event('store_open', {'part': s.name});
+                }),
                 child: Container(
                   height: 42,
                   margin: const EdgeInsets.only(bottom: 5),
@@ -491,7 +515,15 @@ class _StoreTabState extends State<StoreTab> {
 
   // ---- coins
 
-  void _pack(int coins, double price) => showDialog(
+  /// A pack for real money: the phone's own store asks and charges.
+  Future<void> _pay(int slot) async {
+    final p = RC.packs[slot];
+    Insights.event('pack_tap', {'slot': slot + 1, 'open': Shop.sells(slot) ? 1 : 0});
+    if (!Shop.sells(slot)) return _pack(p.coins, p.price);
+    await Shop.buy(slot);
+  }
+
+  Future<void> _pack(int coins, double price) => showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: kPanel,
@@ -528,7 +560,17 @@ class _StoreTabState extends State<StoreTab> {
                       FittedBox(child: Text(fmtNum(p.coins), style: title(26))),
                       SizedBox(height: 16, child: p.bonus > 0 ? FittedBox(child: Text(t('bonus', [p.bonus]), style: rubik(11, color: kMint, w: FontWeight.w400))) : null),
                       const SizedBox(height: 6),
-                      SizedBox(width: double.infinity, child: _buyButton(Text('₪${p.price.toStringAsFixed(2)}', textDirection: TextDirection.ltr, style: title(18)), () => _pack(p.coins, p.price), color: kBlue, height: 36)),
+                      SizedBox(width: double.infinity, child: ValueListenableBuilder(
+                        valueListenable: Shop.version,
+                        builder: (_, __, ___) => _buyButton(
+                          Shop.busy
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : FittedBox(child: Text(Shop.price(i) ?? '₪${p.price.toStringAsFixed(2)}', textDirection: TextDirection.ltr, style: title(18))),
+                          Shop.busy ? null : () => _pay(i),
+                          color: kBlue,
+                          height: 36,
+                        ),
+                      )),
                     ]),
                   ),
                 ),

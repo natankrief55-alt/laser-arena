@@ -41,7 +41,7 @@
     },
     "leaderboard": {
       ".read": true,
-      ".indexOn": ["kills", "waveS", "waveD"],
+      ".indexOn": ["kills", "waveS", "waveD", "ck", "cs", "cd"],
       "$uid": { ".write": "auth != null && (auth.uid === $uid || root.child('admins').child(auth.uid).val() === true)" }
     },
     "rooms": {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,7 @@ import 'ads.dart';
 import 'combat.dart';
 import 'gear.dart';
 import 'i18n.dart';
+import 'insights.dart';
 import 'match.dart';
 import 'operations.dart';
 import 'progress.dart';
@@ -115,6 +117,23 @@ class RC {
     }
   }
 
+  /// The player asked to be forgotten. The phone is cleared only after the
+  /// server is, so it can be tried again.
+  static Future<bool> erase() async {
+    try {
+      await Net.init();
+      for (final where in const ['leaderboard', 'users']) {
+        await Net.db.ref('$where/${Net.myId}').remove().timeout(const Duration(seconds: 10));
+      }
+      await Insights.forget();
+      await FirebaseAuth.instance.currentUser?.delete().timeout(const Duration(seconds: 10)).catchError((_) {});
+      await (await SharedPreferences.getInstance()).clear();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Connect once at start-up: live config, player record, stats, bans, gifts.
   static Future<void> start({required String name, required int coins}) async {
     try {
@@ -128,7 +147,7 @@ class RC {
       final snap = await me.child('created').get();
       if (!snap.exists) {
         await me.update({'created': ServerValue.timestamp});
-        await Net.db.ref('stats/users').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+        await Net.db.ref('stats/users').set(ServerValue.increment(1));
       }
       await me.update({'name': name, 'lastSeen': ServerValue.timestamp, 'coins': coins, 'platform': defaultTargetPlatform.name});
       // daily active users, counted once per device per day
@@ -136,7 +155,7 @@ class RC {
       final n = DateTime.now().toUtc();
       final day = '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
       if (p.getString('dauDay') != day) {
-        await Net.db.ref('stats/dau/$day').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+        await Net.db.ref('stats/dau/$day').set(ServerValue.increment(1));
         await p.setString('dauDay', day);
       }
       final b = await Net.db.ref('banned/$id').get();
@@ -152,7 +171,7 @@ class RC {
 
   static Future<void> countMatch() async {
     try {
-      await Net.db.ref('stats/matches').runTransaction((v) => Transaction.success(((v as num?) ?? 0) + 1));
+      await Net.db.ref('stats/matches').set(ServerValue.increment(1));
     } catch (_) {}
   }
 }

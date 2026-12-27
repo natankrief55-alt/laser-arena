@@ -9,6 +9,7 @@ import 'alive.dart';
 import 'game_screen.dart';
 import 'gear.dart';
 import 'bgm.dart';
+import 'honour.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'language_screen.dart';
@@ -24,6 +25,7 @@ import 'season.dart';
 import 'season_screen.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
+import 'shop.dart';
 import 'signature.dart';
 import 'store_screen.dart';
 import 'token.dart';
@@ -61,7 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     Bgm.instance.enter(this, Scene.menu);
-    Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load()]).then((_) async {
+    Future.wait([Loadout.load(), Wallet.load(), Settings.load(), Progress.load(), Honour.load()]).then((_) async {
       await Ops.load();
       await Ads.load();
       await Season.load(); // gives rewards, so the wallet comes first
@@ -69,6 +71,8 @@ class _HomeScreenState extends State<HomeScreen> {
       final p = await SharedPreferences.getInstance();
       final gift = _dailyGift(p); // also without a network
       await RC.start(name: p.getString('name') ?? '', coins: Wallet.coins.value);
+      Shop.start();
+      Standings.refresh().catchError((_) {});
       await gift;
       if (RC.pendingGrant > 0) {
         await Wallet.addCoins(RC.pendingGrant);
@@ -78,6 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     });
     RC.version.addListener(_rc);
+    Shop.version.addListener(_paid);
     SharedPreferences.getInstance().then((p) {
       if (!mounted) return;
       setState(() {
@@ -97,6 +102,12 @@ class _HomeScreenState extends State<HomeScreen> {
     await _spin();
   }
 
+  /// Bought coins came. Never over a game: then they are shown on the way back.
+  void _paid() {
+    if (!mounted || Shop.arrived == 0 || ModalRoute.of(context)?.isCurrent != true) return;
+    showReveal(context, [Reward.gotCoins(Shop.claim())]);
+  }
+
   void _rc() {
     if (mounted) setState(() {});
   }
@@ -104,6 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     RC.version.removeListener(_rc);
+    Shop.version.removeListener(_paid);
     Bgm.instance.leave(this);
     _pages.dispose();
     super.dispose();
@@ -523,6 +535,33 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// My own card, as the others see it; the numbers come when there is a line.
+  void _card() {
+    final rare = Loadout.wornOn(Loadout.selected), mine = <String, Object?>{'name': _name.isEmpty ? t('operator') : _name, 'gun': rare?.id ?? weapons[Loadout.selected].id, 'frame': Settings.frame, 'xp': Progress.xp.value, 'best': Honour.best};
+    final got = Standings.mine();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(14),
+        child: FutureBuilder(
+          future: got,
+          builder: (_, s) => PlayerCard.of({...?s.data, ...mine}, onSettings: () {
+            Navigator.of(ctx).pop();
+            _settings();
+          }),
+        ),
+      ),
+    );
+  }
+
+  
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    ModalRoute.of(context); // hears when a screen above is closed
+    if (Shop.arrived > 0) WidgetsBinding.instance.addPostFrameCallback((_) => _paid());
+  }
+
   void _back() {
     if (_tab != 0) return _go(0);
     setState(() => _sub = _sub == _Sub.room ? _Sub.modes : _Sub.none);
@@ -570,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
           right: 0,
           top: 6,
           child: SlideIn(from: const Offset(60, 0), child: Tap(
-            onTap: () => _settings(),
+            onTap: _card,
             child: Column(children: [
               Container(
                 width: 92,
@@ -584,7 +623,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 6),
-              Text(_name.isEmpty ? t('operator') : _name, style: title(22)),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                ValueListenableBuilder(valueListenable: Progress.xp, builder: (_, x, __) => RankBadge(x, size: 27)),
+                const SizedBox(width: 3),
+                Text(_name.isEmpty ? t('operator') : _name, style: title(22)),
+                const SizedBox(width: 4),
+                StreakTag(Honour.streak),
+              ]),
               Text(t('shirt', [shirtColors[_color].name]), style: rubik(11, color: kMint, w: FontWeight.w400)),
             ]),
           )),
@@ -960,34 +1005,44 @@ class _StandingsTab extends StatefulWidget {
 class _StandingsTabState extends State<_StandingsTab> {
   static const _by = [('kills', 'rank_fights'), ('waveS', 'soldiers'), ('waveD', 'drones')];
   String _key = 'kills';
+  Circle _circle = Circle.world;
   late Future<List<Map<String, dynamic>>> _f = Standings.top();
+
+  void _load() => _f = Standings.top(_key, _circle);
+
+  Widget _pick(String name, bool on, VoidCallback f, {bool quiet = false}) => Tap(
+        onTap: () => setState(() {
+          f();
+          _load();
+        }),
+        child: Container(
+          height: 28,
+          alignment: Alignment.center,
+          margin: const EdgeInsetsDirectional.only(end: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          color: on ? (quiet ? const Color(0xFF3A4654) : kGo) : kPanelHi,
+          child: Text(name, style: title(16 * Lang.k, color: on ? Colors.white : Colors.white60)),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        for (final (k, name) in _by)
-          Tap(
-            onTap: () => setState(() {
-              _key = k;
-              _f = Standings.top(k);
-            }),
-            child: Container(
-              height: 28,
-              alignment: Alignment.center,
-              margin: const EdgeInsetsDirectional.only(end: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              color: k == _key ? kGo : kPanelHi,
-              child: Text(t(name), style: title(16 * Lang.k)),
-            ),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Row(children: [
+              for (final (k, name) in _by) _pick(t(name), k == _key, () => _key = k),
+              const SizedBox(width: 22),
+              for (final (c, name) in const [(Circle.world, 'world'), (Circle.country, 'my_country'), (Circle.friends, 'friends')])
+                if (c != Circle.country || Honour.country.isNotEmpty) _pick(t(name), c == _circle, () => _circle = c, quiet: true),
+            ]),
           ),
-        const SizedBox(width: 6),
-        Flexible(child: Text(t('top50'), maxLines: 1, overflow: TextOverflow.ellipsis, style: teko(14 * Lang.k, color: Colors.white60, w: FontWeight.w500))),
-        const Spacer(),
-        Tap(
-          onTap: () => setState(() => _f = Standings.top(_key)),
-          child: Container(color: kPanelHi, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), child: Text(t('refresh'), style: title(16 * Lang.k))),
         ),
+        const SizedBox(width: 8),
+        BarIcon(icon: Icons.refresh, onTap: () => setState(_load)),
       ]),
       const SizedBox(height: 8),
       Expanded(
@@ -997,25 +1052,33 @@ class _StandingsTabState extends State<_StandingsTab> {
             if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator(color: kMint));
             if (snap.hasError) return Center(child: Text(t('no_conn'), style: rubik(15, color: Colors.white60)));
             final rows = snap.data ?? [];
-            if (rows.isEmpty) return Center(child: Text(t('no_results'), style: rubik(15, color: Colors.white60)));
+            if (rows.isEmpty) return Center(child: Text(t(_circle == Circle.friends ? 'no_friends' : 'no_results'), style: rubik(15, color: Colors.white60)));
             return ListView.builder(
               itemCount: rows.length,
               itemBuilder: (_, i) {
                 final r = rows[i];
                 final me = r['id'] == Net.myIdOrEmpty;
-                return Container(
+                return Tap(onTap: () => PlayerCard.open(context, PlayerCard.of(r)), child: Container(
                   height: 38,
                   margin: const EdgeInsets.only(bottom: 4),
                   color: me ? const Color(0x553CF2A3) : (i.isEven ? kPanel : const Color(0xE6141920)),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(textDirection: TextDirection.ltr, children: [
                     SizedBox(width: 34, child: Text('${i + 1}', style: title(18, color: i < 3 ? const Color(0xFFFFC83D) : Colors.white70))),
-                    Expanded(child: Text((r['name'] as String).toUpperCase(), style: title(18))),
+                    RankBadge(r['xp'] as int? ?? 0, size: 28),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Row(textDirection: TextDirection.ltr, children: [
+                        Flexible(child: Text((r['name'] as String).toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: title(18))),
+                        const SizedBox(width: 8),
+                        StreakTag(r['streak'] as int? ?? 0),
+                      ]),
+                    ),
                     if (_key == 'kills') Text(t('wins_n', [r['wins'] ?? 0]), style: teko(14 * Lang.k, color: Colors.white54, w: FontWeight.w500)),
                     const SizedBox(width: 16),
                     SizedBox(width: 90, child: Text(_key == 'kills' ? '${r['kills']} K' : t('wave', [r[_key]]), textDirection: _key == 'kills' ? null : Lang.direction, textAlign: TextAlign.right, style: title(18 * (_key == 'kills' ? 1 : Lang.k), color: kMint))),
                   ]),
-                );
+                ));
               },
             );
           },
