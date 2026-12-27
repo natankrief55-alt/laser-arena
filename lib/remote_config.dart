@@ -91,6 +91,7 @@ class RC {
     if (m['operations'] is Map) Ops.apply(m['operations'] as Map);
     if (m['seasons'] is Map) Season.apply(m['seasons'] as Map);
     if (m['ads'] is Map) Ads.apply(m['ads'] as Map);
+    Ads.applyOwn(m['own']);
     final ms = m['app'] is Map ? Map.from(m['app'] as Map) : {};
     announcement = _v(ms, 'announcement', '');
     maintenance = _v(ms, 'maintenance', false);

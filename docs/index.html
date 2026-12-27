@@ -45,6 +45,9 @@ tr:hover td{background:#ffffff05}
 .note{background:#ffc83d14;border:1px solid #ffc83d40;color:#ffe3a1;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6}
 .muted{color:var(--mute);font-size:13px}.mono{font-family:ui-monospace,monospace;font-size:12px}
 .hide{display:none!important}
+.own{display:grid;grid-template-columns:300px 1fr;gap:16px;border-top:1px solid var(--line);padding:16px 0}(max-width:900px){.own{grid-template-columns:1fr}}
+.own .pic{position:relative;aspect-ratio:19.5/9;border-radius:12px;overflow:hidden;background:#000 center/contain no-repeat;border:1px solid var(--line);display:grid;place-items:center;color:var(--mute);font-size:13px;cursor:pointer}
+.own .bar{position:absolute;bottom:8px;left:0;right:0;display:flex;justify-content:center;font-size:11px;font-weight:700;color:#fff}.own .bar span{background:#000b;padding:5px 9px;max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.own .bar b{background:#4f7f3a;padding:5px 10px}
 </style>
 </head>
 <body>
@@ -226,7 +229,7 @@ tr:hover td{background:#ffffff05}
     <section id="p-ads" class="hide">
       <div class="top"><h1>פרסומות</h1><button id="save-ads" class="ok">שמירה ופרסום</button></div>
       <div class="card">
-        <div class="switch"><input type="checkbox" id="a-on"><b>פרסומות פעילות</b></div>
+        <div class="switch"><input type="checkbox" id="a-on"><b>פרסומות של גוגל (AdMob) פעילות</b></div>
         <div class="row">
           <div><label>תקרת צפיות ליום לשחקן, בכל המקומות יחד (0 = בלי)</label><input type="number" min="0" id="a-perDay"></div>
           <div><label>פרסומת בין משחקים: כל כמה משחקים (0 = אף פעם)</label><input type="number" min="0" id="a-every"></div>
@@ -244,6 +247,13 @@ tr:hover td{background:#ffffff05}
           <div><label>אייפון: פרסומת עם פרס</label><input id="a-ios-rewarded" dir="ltr"></div>
           <div><label>אייפון: בין משחקים</label><input id="a-ios-interstitial" dir="ltr"></div></div>
         <p class="note" style="margin-top:14px">פרסומת אף פעם לא מופיעה באמצע משחק. פרסומת בין משחקים לא מופיעה ב-3 המשחקים הראשונים של שחקן, ולא אצל מי שקנה פרימיום. בפעם הראשונה עם חשבון אמיתי צריך גם גרסה חדשה עם מזהה האפליקציה.</p>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="top"><h2 style="margin:0">הפרסומות שלי</h2><div style="display:flex;gap:8px"><button class="ghost" id="o-add">+ פרסומת חדשה</button><button class="ok" id="save-own">שמירה ופרסום</button></div></div>
+        <div class="switch"><input type="checkbox" id="o-on"><b>להציג את הפרסומות שלי במשחק</b></div>
+        <div class="row"><div style="max-width:420px"><label>כשיש גם פרסומת של גוגל: באיזה אחוז מהפעמים להציג את שלי</label><input type="number" min="0" max="100" id="o-share"></div></div>
+        <div id="o-list"></div>
+        <p class="note">תמונה לרוחב, הכי טוב 1920×1080. היא נדחסת לבד. הקישור חייב להתחיל ב-https. הפרסומות מופיעות באותם מקומות ועם אותן מגבלות שלמעלה, גם כשהפרסומות של גוגל כבויות. עובד מגרסה 42 ומעלה.</p>
       </div>
       <div class="card" style="margin-top:14px"><h2>צפיות ב-7 הימים האחרונים</h2><table id="a-stats"></table></div>
     </section>
@@ -369,6 +379,7 @@ const DEF = {
   operations: { on: true, first: 2, star: 1, boss: 12, again: 1 },
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, perDay: 15, gapMinutes: 3, chestHours: 4, spots: { revive: { on: true, daily: 5, reward: 50 }, aid: { on: true, daily: 3, reward: 20 }, twice: { on: true, daily: 5, reward: 60 }, spin: { on: true, daily: 2 }, chest: { on: true, daily: 3 }, smoke: { on: true, daily: 1 }, shield: { on: true, daily: 3 }, boost: { on: true, daily: 3, reward: 150 } }, android: {}, ios: {} },
+  own: { on: false, share: 100, list: {} },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
   event: { on: true, title: 'SNIPER DUEL', weapon: 3 },
 };
@@ -396,7 +407,7 @@ function fillForms() {
   econNote();
   fillSeason();
   fillOps();
-  fillAds();
+  fillAds(); fillOwn();
   const m = config.app; $('m-ann').value = m.announcement || ''; $('y-m').checked = !!m.maintenance; $('y-mt').value = m.maintenanceText || ''; $('y-min').value = m.minBuild || 0;
   const e = config.event; $('e-on').checked = !!e.on; $('e-title').value = e.title || ''; $('e-w').value = e.weapon ?? 3;
 }
@@ -532,8 +543,66 @@ $('save-ads').onclick = async () => {
   for (const u of UNITS) { const [p, k] = u.split('-'), v = $('a-' + u).value.trim(); if (v && !/^ca-app-pub-\d+\/\d+$/.test(v)) return toast('מזהה לא תקין: ' + v, true); a[p][k] = v; }
   config.ads = a; await save('ads', a);
 };
+
+// the owner's adverts: config/own = { on, share, list: { id: { on, name, title, button, url, from, to, secs, between, reward, v } } }, pictures in adpics/<id>
+let own = {}, ownPics = {}, ownNew = {}, ownGone = [], ownSeen = {};
+function fillOwn() {
+  const o = config.own; own = JSON.parse(JSON.stringify(o.list || {})); ownNew = {}; ownGone = [];
+  $('o-on').checked = !!o.on; $('o-share').value = o.share;
+  drawOwn();
+  for (const id in own) if (!ownPics[id]) db.ref('adpics/' + id).get().then((s) => { if (s.val()) { ownPics[id] = s.val(); showPic(id); } }, () => {});
+}
+const showPic = (id) => { const e = $('o-pic-' + id), p = ownNew[id] || ownPics[id]; if (!e) return; e.style.backgroundImage = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p || '') ? `url(${p})` : ''; e.firstElementChild.textContent = p ? '' : 'לחצו לבחירת תמונה'; };
+const showBar = (id) => { const a = own[id]; $('o-bar-' + id).innerHTML = (a.title ? `<span>${esc(a.title)}</span>` : '') + (a.url ? `<b>${esc(a.button || 'לפרטים')}</b>` : ''); };
+function drawOwn() {
+  const field = (id, k, name, type = 'text', more = '') => `<div><label>${name}</label><input type="${type}" data-o="${id}" data-k="${k}" value="${esc(own[id][k] ?? '')}" ${more}></div>`;
+  const tick = (id, k, name) => `<label class="switch" style="color:var(--ink)"><input type="checkbox" data-o="${id}" data-k="${k}"${own[id][k] !== false ? ' checked' : ''}>${name}</label>`;
+  $('o-list').innerHTML = Object.keys(own).map((id) => `<div class="own"><div>
+      <div class="pic" id="o-pic-${id}" data-pick="${id}"><span></span><div class="bar" id="o-bar-${id}"></div></div>
+      <input type="file" accept="image/*" class="hide" id="o-file-${id}" data-file="${id}">
+      <p class="muted">ב-30 הימים האחרונים: ${fmt((ownSeen[id] || [0])[0])} צפיות, ${fmt((ownSeen[id] || [0, 0])[1])} לחיצות</p>
+      <button class="ghost" data-pick="${id}">בחירת תמונה</button> <button class="danger" data-gone="${id}">מחיקה</button></div>
+    <div><div class="row">${field(id, 'name', 'שם (רק אתם רואים)')}${field(id, 'title', 'כותרת על התמונה (לא חובה)')}</div>
+      <div class="row">${field(id, 'url', 'קישור (לא חובה)', 'url', 'dir="ltr" placeholder="https://"')}${field(id, 'button', 'טקסט הכפתור (ריק = לפרטים)')}</div>
+      <div class="row">${field(id, 'from', 'מתאריך (ריק = מעכשיו)', 'date')}${field(id, 'to', 'עד תאריך, כולל (ריק = בלי סוף)', 'date')}${field(id, 'secs', 'שניות עד שאפשר לסגור (3 עד 30)', 'number', 'min="3" max="30"')}</div>
+      <div style="display:flex;gap:22px;flex-wrap:wrap">${tick(id, 'on', 'פעילה')}${tick(id, 'between', 'בין משחקים')}${tick(id, 'reward', 'פרסומת עם פרס')}</div></div></div>`).join('') || '<p class="muted">עדיין אין פרסומות. לחצו על "פרסומת חדשה".</p>';
+  const all = (q, f) => $('o-list').querySelectorAll(q).forEach(f);
+  all('[data-o]', (i) => i.oninput = () => { const a = own[i.dataset.o]; a[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value; showBar(i.dataset.o); });
+  all('[data-pick]', (b) => b.onclick = () => $('o-file-' + b.dataset.pick).click());
+  all('[data-file]', (i) => i.onchange = async () => { try { ownNew[i.dataset.file] = await shrink(i.files[0]); showPic(i.dataset.file); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', true); } });
+  all('[data-gone]', (b) => b.onclick = () => { if (!confirm('למחוק את הפרסומת?')) return; delete own[b.dataset.gone]; ownGone.push(b.dataset.gone); drawOwn(); });
+  for (const id in own) { showPic(id); showBar(id); }
+}
+// at most 1600 wide and about 350 KB, so it reaches the players fast
+async function shrink(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+  let q = .86, out; do { out = c.toDataURL('image/jpeg', q); q -= .1; } while (out.length > 470000 && q > .3);
+  return out;
+}
+$('o-add').onclick = () => { own['a' + Date.now().toString(36)] = { on: true, name: '', title: '', button: '', url: '', from: '', to: '', secs: 8, between: true, reward: true, v: 0 }; drawOwn(); };
+$('save-own').onclick = async () => {
+  for (const id in own) {
+    const a = own[id], name = a.name || a.title || 'בלי שם'; a.url = (a.url || '').trim(); a.secs = Math.min(30, Math.max(3, Math.round(a.secs || 8)));
+    if (!ownNew[id] && !a.v) return toast('חסרה תמונה: ' + name, true);
+    if (a.url && !/^https:\/\/[^\s/]+\.[^\s]+$/.test(a.url)) return toast('הקישור צריך להתחיל ב-https://: ' + name, true);
+    if (a.from && a.to && a.from > a.to) return toast('התאריכים הפוכים: ' + name, true);
+  }
+  $('save-own').disabled = true;
+  try {
+    for (const id of Object.keys(ownNew)) { if (own[id]) { await db.ref('adpics/' + id).set(ownNew[id]); ownPics[id] = ownNew[id]; own[id].v = Date.now(); } delete ownNew[id]; }
+    const o = { on: $('o-on').checked, share: Math.min(100, Math.max(0, num('o-share'))), list: own };
+    await db.ref('config/own').set(o); config.own = JSON.parse(JSON.stringify(o));
+    for (const id of ownGone.splice(0)) await db.ref('adpics/' + id).remove();
+    drawOwn(); toast('נשמר ופורסם לכל השחקנים ✓');
+  } catch (e) { toast(/permission/i.test(e.code + e.message) ? 'צריך קודם לפרסם את הכללים החדשים ב-Firebase' : 'שגיאה בשמירה: ' + (e.code || e.message), true); }
+  $('save-own').disabled = false;
+};
 async function loadAdStats() {
-  const v = (await db.ref('stats/ads').limitToLast(7).get()).val() || {}, days = Object.keys(v).sort().reverse(), keys = [...Object.keys(SPOTS), 'between'];
+  const v = (await db.ref('stats/ads').limitToLast(30).get()).val() || {}, days = Object.keys(v).sort().reverse().slice(0, 7), keys = [...Object.keys(SPOTS), 'between'];
+  ownSeen = {}; for (const d in v) for (const k in v[d]) { const m = /^(own|tap)_(.+)$/.exec(k); if (m) (ownSeen[m[2]] ||= [0, 0])[m[1] === 'tap' ? 1 : 0] += v[d][k]; }
+  drawOwn();
   $('a-stats').innerHTML = days.length ? '<tr><th>מקום</th>' + days.map((d) => `<th>${d.slice(8)}/${d.slice(5, 7)}</th>`).join('') + '</tr>' + keys.map((k) => `<tr><td>${k === 'between' ? 'בין משחקים' : SPOTS[k][0]}</td>${days.map((d) => `<td>${fmt(v[d][k] || 0)}</td>`).join('')}</tr>`).join('') : '<tr><td class="muted">עדיין אין צפיות. אחרי עדכון הכללים ב-Firebase הן ייספרו כאן.</td></tr>';
 }
 

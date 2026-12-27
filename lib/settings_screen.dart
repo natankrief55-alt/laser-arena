@@ -293,7 +293,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _head('privacy'),
         Text(t('privacy_d'), style: rubik(12.5, color: Colors.white70, w: FontWeight.w400).copyWith(height: 1.4)),
         const SizedBox(height: 10),
-        if (Ads.on) Text(t('av_privacy_d'), style: rubik(12.5, color: Colors.white70, w: FontWeight.w400).copyWith(height: 1.4)),
+        if (Ads.google) Text(t('av_privacy_d'), style: rubik(12.5, color: Colors.white70, w: FontWeight.w400).copyWith(height: 1.4)),
         FutureBuilder(
           future: _adChoice,
           builder: (_, s) => s.data != true

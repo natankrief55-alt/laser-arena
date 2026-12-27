@@ -9,6 +9,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'match.dart';
+import 'own_ads.dart';
 import 'season.dart';
 import 'wallet.dart';
 
@@ -23,11 +24,12 @@ class AdRule {
 }
 
 /// Ads: what is allowed (config/ads in the admin), what was watched today,
-/// and Google's ad kit behind it. Until real ad units are entered in the
+/// and what is behind it: the owner's own adverts and Google's ad kit. Until real ad units are entered in the
 /// admin, Google's public test ads are shown.
 class Ads {
   // ---- what the admin decides
-  static bool on = false;
+  static bool google = false; // Google's adverts; the owner's have their own switch
+  static bool get on => google || OwnAds.on;
   static int perDay = 15; // all places together, 0: no limit
   static int every = 3, gapMinutes = 3; // the full screen ads between games
   static int chestHours = 4;
@@ -51,7 +53,7 @@ class Ads {
 
   static void apply(Map m) {
     int n(Object? v, int old, [int hi = 1000]) => v is num ? v.toInt().clamp(0, hi) : old;
-    if (m['enabled'] is bool) on = m['enabled'] as bool;
+    if (m['enabled'] is bool) google = m['enabled'] as bool;
     perDay = n(m['perDay'], perDay);
     every = n(m['interstitialEvery'], every);
     gapMinutes = n(m['gapMinutes'], gapMinutes);
@@ -78,6 +80,13 @@ class Ads {
       _betweenId = b;
       _drop();
     }
+    version.value++;
+    if (on) prepare();
+  }
+
+  /// config/own: the owner's adverts.
+  static void applyOwn(Object? m) {
+    OwnAds.apply(m);
     version.value++;
     if (on) prepare();
   }
@@ -152,13 +161,15 @@ class Ads {
   static bool showing = false;
 
   static bool _fresh(int at) => _now - at < 55 * 60000; // Google drops them after an hour
-  static bool get ready => fake != null || (_rewarded != null && _fresh(_rewardedAt));
+  static bool get _googleReady => google && (fake != null || (_rewarded != null && _fresh(_rewardedAt)));
+  static bool get ready => _googleReady || OwnAds.ready(clock(), reward: true);
 
   static bool get _phone => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
   /// Asks for consent where the law wants it, starts the kit and loads an ad.
   static Future<void> prepare() async {
-    if (!on || fake != null || !_phone) return;
+    if (OwnAds.on) OwnAds.fetch(clock(), () => version.value++);
+    if (!google || fake != null || !_phone) return;
     if (!_started) {
       _started = true;
       try {
@@ -207,7 +218,7 @@ class Ads {
   }
 
   static void _load() {
-    if (!on || !_allowed) return;
+    if (!google || !_allowed) return;
     final test = _tests[defaultTargetPlatform]!;
     if (_rewarded != null && !_fresh(_rewardedAt)) {
       _rewarded!.dispose();
@@ -262,7 +273,12 @@ class Ads {
     showing = true;
     var got = false;
     try {
-      got = fake != null ? await fake!() : await _show();
+      final own = OwnAds.pick(clock(), reward: true, google: _googleReady);
+      got = own != null
+          ? await _showOwn(own)
+          : fake != null
+              ? await fake!()
+              : await _show();
     } catch (_) {
     } finally {
       showing = false;
@@ -277,6 +293,12 @@ class Ads {
     prepare();
     version.value++;
     return got;
+  }
+
+  static Future<bool> _showOwn(OwnAd a) async {
+    final seen = await OwnAds.show(a, opened: () => _count('tap_${a.id}'));
+    if (seen) _count('own_${a.id}');
+    return seen;
   }
 
   static Future<bool> _show() async {
@@ -313,13 +335,16 @@ class Ads {
   /// soon after another one.
   static Future<void> between() async {
     if (showing || !_wantBetween(0) || _now - _lastAd < gapMinutes * 60000) return;
-    final ad = _between;
-    if (fake == null && (ad == null || !_fresh(_betweenAt))) return;
+    final ad = _between, googles = google && (fake != null || (ad != null && _fresh(_betweenAt)));
+    final own = OwnAds.pick(clock(), reward: false, google: googles);
+    if (own == null && !googles) return;
     showing = true;
     _games = 0;
     _lastAd = _now;
     try {
-      if (fake != null) {
+      if (own != null) {
+        await _showOwn(own);
+      } else if (fake != null) {
         await fake!();
       } else {
         _between = null;

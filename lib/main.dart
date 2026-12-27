@@ -6,6 +6,7 @@ import 'hud.dart';
 import 'focus_mode.dart';
 import 'i18n.dart';
 import 'language_screen.dart';
+import 'own_ads.dart';
 import 'settings.dart';
 import 'sfx.dart';
 
@@ -47,6 +48,7 @@ class LaserArenaApp extends StatelessWidget {
 
   Widget _app() {
     return MaterialApp(
+      navigatorKey: OwnAds.nav,
       title: 'Laser Live',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
