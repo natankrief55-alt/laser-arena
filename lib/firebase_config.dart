@@ -6,15 +6,13 @@ import 'package:flutter/foundation.dart';
 /// by the Realtime Database security rules.
 FirebaseOptions get firebaseOptions {
   if (defaultTargetPlatform != TargetPlatform.iOS) return _android;
-  // With another platform's app id the iPhone kit stops the whole game.
-  if (_ios.appId.isEmpty) throw StateError('No iOS app in Firebase yet');
   return _ios;
 }
 
 /// From GoogleService-Info.plist: API_KEY and GOOGLE_APP_ID.
 const _ios = FirebaseOptions(
-  apiKey: '',
-  appId: '',
+  apiKey: 'AIzaSyBnZjZ89e9MbopycBmjJ9rUgJnXDkl3UwA',
+  appId: '1:280215958773:ios:821c2ebfedac001ee4c1bc',
   messagingSenderId: '280215958773',
   projectId: 'laser-arena-85348',
   databaseURL: 'https://laser-arena-85348-default-rtdb.europe-west1.firebasedatabase.app',
