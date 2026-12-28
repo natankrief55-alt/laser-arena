@@ -20,6 +20,7 @@ import 'progress.dart';
 import 'target.dart';
 import 'victory.dart';
 import 'match.dart';
+import 'near.dart';
 import 'light.dart';
 import 'motion.dart';
 import 'sfx.dart';
@@ -85,7 +86,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     options: PoseDetectorOptions(mode: PoseDetectionMode.stream, model: PoseDetectionModel.base),
   );
   final _track = TargetTrack();
-  List<Target> get _targets => _track.at(DateTime.now().millisecondsSinceEpoch);
+  /// Only those who are surely people; nothing else can be hit.
+  List<Target> get _targets => _track.real(DateTime.now().millisecondsSinceEpoch);
   Size _imgSize = Size.zero;
   Outline? _outline; // of whoever is near the crosshair, in the same picture
   int _takenAt = 0; // when the last searched picture was taken
@@ -223,7 +225,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   final List<({String from, String to, String weapon, DateTime at, bool revenge, int run, bool mine})> _feed = [];
   final _feats = Feats();
   double _respawnPoll = 0;
-  GeoTracker? _geo;
+  GeoTracker? get _geo => _s?.geo; // the room's own
   double? _hitDir; // relative bearing of the last shooter, degrees
   double _hitDirT = 1;
   final Map<String, DateTime> _pings = {}; // enemies shown on radar after they fire
@@ -246,7 +248,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _s?.addListener(_onSession);
     _evSub = _s?.events.listen(_onEvent);
     if (_s != null) {
-      _geo = GeoTracker(_s!.meRef)..start();
       if (_s!.mode == GameMode.hp && Ads.useShield()) _s!.plate(_s!.maxHp * Gear.shield.rule.power).catchError((_) {});
       for (final d in const [0, 1000, 2000]) {
         Future.delayed(Duration(milliseconds: d), () => mounted ? Sfx.instance.play('empty', volume: .9) : null);
@@ -319,7 +320,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     _autoTimer?.cancel();
     _bannerTimer?.cancel();
     _evSub?.cancel();
-    _geo?.stop();
     _s?.removeListener(_onSession);
     _motion.dispose();
     _humQuad.dispose();
@@ -982,7 +982,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   void _seen(List<Target> people, Size size, int ageMs, [Outline? outline]) {
     final now = DateTime.now().millisecondsSinceEpoch, taken = now - ageMs;
     final slid = _takenAt == 0 ? Offset.zero : _motion.slide(size, now - _takenAt, ageMs, zoom: _zoomTo);
-    _track.update(people, now, taken: taken, slid: slid);
+    _track.update(people, now, taken: taken, slid: slid, outline: outline, high: size.height);
     _imgSize = size;
     _outline = outline;
     _takenAt = taken;
@@ -1090,6 +1090,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (p.id == s.myId) continue;
       final ours = s.teams && me != null && p.team == me.team;
       if (!p.online && (ours || !p.alive)) continue; // gone home
+      if (s.reach(p.id).near == Near.far) continue; // not in this place at all
       double? off;
       if (mine != null && _motion.hasCompass && p.hasLoc && (Net.now() - p.locTs).abs() < 8000) {
         final d = Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!);
@@ -1108,6 +1109,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
   /// The enemy to hurt, or why nobody is.
   ({String? id, String? reason}) _pickVictim(Target t) {
     final w = _who(t);
+    if (w.sure == Sure.enemy && _s!.reach(w.id!).near != Near.close) return (id: null, reason: tr('why_noloc', [_nameOf(w.id!)]));
+    if (w.sure == Sure.nobody) {
+      for (final p in _s!.players.values) {
+        final r = _s!.reach(p.id);
+        if (p.id != _s!.myId && p.online && r.near == Near.far) return (id: null, reason: tr('why_far', [far(r.metres)]));
+      }
+    }
     return switch (w.sure) {
       Sure.enemy => (id: w.id, reason: null),
       Sure.ours => (id: null, reason: tr('friendly')),
@@ -1138,7 +1146,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     final focal = _zoom * sz.width / 2 / math.tan(cameraFov / 2 * math.pi / 180);
     for (final p in s.players.values) {
       if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || seen.contains(p.id)) continue;
-      if ((s.teams && p.team == s.me?.team) || (Net.now() - p.locTs).abs() > 8000) continue;
+      if ((s.teams && p.team == s.me?.team) || (Net.now() - p.locTs).abs() > 8000 || s.reach(p.id).near != Near.close) continue;
       final d = Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!);
       // so near, the two positions say nothing about the direction
       if (d < (mine.accuracy + (p.acc ?? 10)) * 1.2) continue;
@@ -1193,6 +1201,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       if (best == null || t.body.width * t.body.height < best.t.body.width * best.t.body.height) best = (t: t, zone: z);
     }
     return best;
+  }
+
+  /// For play-tests: what a shot at nobody met.
+  String _missed() {
+    if (_targets.isNotEmpty) return t('why_beside');
+    return t(_track.at(DateTime.now().millisecondsSinceEpoch).isNotEmpty ? 'why_unsure' : 'why_none');
   }
 
   // ---------------- weapons ----------------
@@ -1336,6 +1350,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         _hitKill = killed;
       }
     }
+    if (Settings.why && !_solo && hitsOn.isEmpty) ShotLog.add(_missed());
     if (hitsOn.isNotEmpty) {
       // the target that took the most pellets
       final t = hitsOn.keys.reduce((x, y) => hitsOn[x]!.length >= hitsOn[y]!.length ? x : y);
@@ -1352,17 +1367,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       }
       if (pick != null) {
         final victim = pick.id;
+        if (Settings.why) ShotLog.add(victim == null ? pick.reason ?? '' : '${tr('why_hit', [_nameOf(victim), zone.label])}  ${(t.sure * 100).round()}%  ~${_s!.reach(victim).metres.round()}m');
         if (victim == null) {
           _say(pick.reason ?? '', kHudDim);
         } else {
           _hitMarker(false, head);
           if (_s!.mode == GameMode.hits) {
-            if (_book.count(victim, now)) _book.add(victim, dmg, zone, now);
+            if (_book.count(victim, now)) _book.add(victim, dmg, zone, now, sure: t.sure);
           } else {
             final through = _book.allow(victim, dmg, full, now);
             if (through > 0) {
               _addDmg(math.max(1, through.round()), head: head);
-              _book.add(victim, through, zone, now);
+              _book.add(victim, through, zone, now, sure: t.sure);
             }
           }
           _say(zone.label, head ? kHudRed : kHudWhite);
@@ -1451,7 +1467,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (s == null) return;
     for (final e in _book.due(DateTime.now().millisecondsSinceEpoch).entries) {
       final b = e.value;
-      s.hit(to: e.key, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code, beam: Settings.laser).then((kill) {
+      s.hit(to: e.key, sure: b.sure, zone: b.zone, damage: b.damage, hits: b.hits, weapon: weapon.code, beam: Settings.laser).then((kill) {
         if (kill && mounted) {
           _hitMarker(true, b.zone == HitZone.head);
           _tookDown(e.key);
@@ -1633,7 +1649,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       final s = _s!, mine = _geo?.last;
       if (mine == null) return out;
       for (final p in s.players.values) {
-        if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || (Net.now() - p.locTs).abs() > 15000 || (s.teams && p.team == s.me?.team)) continue;
+        if (p.id == s.myId || !p.alive || !p.online || !p.hasLoc || s.reach(p.id).near != Near.close || (Net.now() - p.locTs).abs() > 15000 || (s.teams && p.team == s.me?.team)) continue;
         out.add((p.id, null, (rel: Geo.angleDiff(Geo.bearing(mine.latitude, mine.longitude, p.lat!, p.lng!), _motion.heading), dist: Geo.distance(mine.latitude, mine.longitude, p.lat!, p.lng!))));
       }
     }
@@ -1645,9 +1661,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (_solo && !playing) return;
     _tac.tick(dt);
     if (!_canAct || !_tac.droneFires(dt)) return;
+    if (!_solo) return _droneAtSeen();
     final found = _found();
     if (found.isEmpty) return;
-    final (id, foe, blip) = found.first;
+    final (_, foe, blip) = found.first;
     final size = MediaQuery.of(context).size, from = HelperDrone.at(size, _tac.drone);
     // toward the enemy: at it when it's in the picture, else out of that side
     final a = (blip.rel - 90) * math.pi / 180;
@@ -1664,11 +1681,22 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       }
     } else if (foe is Soldier) {
       if (_troop.hurt(foe, (Gear.drone.rule.power * 600).round())) _hitMarker(true);
-    } else if (id != null && _s!.mode == GameMode.hp && blip.dist! < 60) {
-      final dmg = _s!.maxHp * Gear.drone.rule.power;
-      _s!.hit(to: id, zone: HitZone.body, damage: dmg, weapon: 'DRONE').then((kill) {
+    }
+  }
+
+  /// In a match my drone shoots only at somebody the camera sees.
+  void _droneAtSeen() {
+    final s = _s!, size = MediaQuery.of(context).size;
+    if (s.mode != GameMode.hp) return;
+    for (final (t, _) in _targetsNear(size.center(Offset.zero), size.width)) {
+      final id = _pickVictim(t).id;
+      if (id == null) continue;
+      _beams.add(Beam(HelperDrone.at(size, _tac.drone), _onScreen(t.anchor), color: const Color(0xFF39FF88), width: .9));
+      Sfx.instance.play('enemy_laser', volume: .4, pan: .3);
+      s.hit(to: id, sure: t.sure, zone: HitZone.body, damage: s.maxHp * Gear.drone.rule.power, weapon: 'DRONE').then((kill) {
         if (kill && mounted) _hitMarker(true);
       }).catchError((_) {});
+      return;
     }
   }
 
@@ -1842,28 +1870,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
     if (frag) _shakeAmt = math.min(40, 18 + 20 * near);
     final sz = MediaQuery.of(context).size;
     final land = worldToScreen(sz, g.bearing, g.elev, _motion.heading, _motion.pitch);
-    const radiusM = 9.0;
 
     if (_s != null) {
-      final s = _s!, mine = _geo?.last, me = s.me;
-      final victims = <String, int>{};
-      if (mine != null) {
-        final (lat, lng) = Geo.destination(mine.latitude, mine.longitude, g.bearing, g.dist);
-        for (final p in s.players.values) {
-          if (p.id == s.myId || !p.alive || !p.hasLoc || (Net.now() - p.locTs).abs() > 10000) continue;
-          if (s.teams && me != null && p.team == me.team) continue;
-          final d = Geo.distance(lat, lng, p.lat!, p.lng!);
-          final reach = radiusM + math.min(6.0, (p.acc ?? 8) * 0.5);
-          if (d <= reach) victims[p.id] = (100 * math.pow(1 - d / (reach + 0.01), 0.7)).round().clamp(20, 100);
-        }
-      }
-      // someone in view near the blast also counts, even without GPS
-      if (victims.isEmpty) {
-        final t = _targetNear(land, sz.width * 0.22);
-        if (t != null) {
-          final pick = _pickVictim(t);
-          if (pick.id != null) victims[pick.id!] = 60;
-        }
+      final s = _s!;
+      // only people the camera sees near the blast: where the phones say they
+      // are is not enough to hurt anybody
+      final victims = <String, int>{}, sure = <String, double>{};
+      final reach = sz.width * .22;
+      for (final (t, off) in _targetsNear(land, reach)) {
+        final id = _pickVictim(t).id;
+        if (id == null || victims.containsKey(id)) continue;
+        victims[id] = (100 * math.pow(1 - off / (reach + .01), .7)).round().clamp(20, 100);
+        sure[id] = t.sure;
       }
       if (victims.isEmpty) {
         _say(t('nobody_hit'), kHudDim);
@@ -1872,50 +1890,42 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
       for (final e in victims.entries) {
         if (!frag) {
           _hitMarker(false);
-          s.affect(e.key, g.kind).catchError((_) {});
+          s.affect(e.key, g.kind, sure: sure[e.key]!).catchError((_) {});
           _say(t('gear_got', [_nameOf(e.key)]), kHudGreen);
           continue;
         }
         final dmg = s.maxHp * Combat.grenade * e.value / 100;
         _hitMarker(false);
         _addDmg(dmg.round(), at: land - const Offset(0, 40));
-        s.hit(to: e.key, zone: HitZone.body, damage: dmg, weapon: 'GRENADE').then((kill) {
+        s.hit(to: e.key, sure: sure[e.key]!, zone: HitZone.body, damage: dmg, weapon: 'GRENADE').then((kill) {
           if (kill && mounted) {
             _hitMarker(true);
             _tookDown(e.key);
           }
         }).catchError((_) {});
       }
-    } else {
-      final t = _targetNear(land, sz.width * 0.22);
-      if (t != null) {
-        _hitMarker(true);
-        _addDmg(100, kill: true, at: land - const Offset(0, 40));
-        _say(tr('eliminated'), kHudRed);
-      }
     }
   }
 
-  /// A detected person whose body is within [r] screen px of [p].
-  Target? _targetNear(Offset p, double r) {
-    if (_imgSize.isEmpty) return null;
+  /// Where a point of the searched picture is on the screen now.
+  Offset _onScreen(Offset q) {
     final sz = MediaQuery.of(context).size;
     final scale = math.max(sz.width / _imgSize.width, sz.height / _imgSize.height);
-    final slid = _since().slid;
-    Offset toScreen(Offset q) => (q + slid - Offset(_imgSize.width / 2, _imgSize.height / 2)) * scale + sz.center(Offset.zero);
-    Target? best;
-    var bestD = double.infinity;
+    return (q + _since().slid - Offset(_imgSize.width / 2, _imgSize.height / 2)) * scale + sz.center(Offset.zero);
+  }
+
+  /// The people whose bodies are within [r] screen px of [p], nearest first.
+  List<(Target, double)> _targetsNear(Offset p, double r) {
+    if (_imgSize.isEmpty) return const [];
+    final out = <(Target, double)>[];
     for (final t in _targets) {
-      final b = Rect.fromPoints(toScreen(t.body.topLeft), toScreen(t.body.bottomRight));
+      final b = Rect.fromPoints(_onScreen(t.body.topLeft), _onScreen(t.body.bottomRight));
       final dx = math.max(0.0, math.max(b.left - p.dx, p.dx - b.right));
       final dy = math.max(0.0, math.max(b.top - p.dy, p.dy - b.bottom));
       final d = math.sqrt(dx * dx + dy * dy);
-      if (d <= r && d < bestD) {
-        bestD = d;
-        best = t;
-      }
+      if (d <= r) out.add((t, d));
     }
-    return best;
+    return out..sort((a, b) => a.$2.compareTo(b.$2));
   }
 
   void _say(String s, Color c) {
@@ -2210,6 +2220,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
             ),
           if (_bonusAt != null) IgnorePointer(child: CustomPaint(size: size, painter: BonusPainter(_bonusAt!, _bonusT))),
           IgnorePointer(child: DamageNumbers(items: _dmgNums)),
+          if (Settings.why && !_solo && ShotLog.lines.isNotEmpty)
+            Align(
+              alignment: const Alignment(0, .78),
+              child: IgnorePointer(child: Text(ShotLog.lines.join('\n'), textAlign: TextAlign.center, textDirection: Lang.direction, style: rubik(11, color: Colors.white).copyWith(shadows: const [Shadow(blurRadius: 4), Shadow(blurRadius: 2)]))),
+            ),
           if (Settings.speed) const Align(alignment: Alignment.bottomCenter, child: Padding(padding: EdgeInsets.only(bottom: 4), child: SpeedView())),
           if (_banner.isNotEmpty)
             Align(alignment: const Alignment(0, 0.2), child: IgnorePointer(child: Text(_banner, style: teko(28 * Lang.k, color: _bannerColor)))),

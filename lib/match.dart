@@ -11,9 +11,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'combat.dart';
 import 'firebase_config.dart';
 import 'gear.dart';
+import 'geo.dart';
 import 'honour.dart';
 import 'i18n.dart';
 import 'loadout_screen.dart';
+import 'near.dart';
 import 'progress.dart';
 import 'remote_config.dart';
 import 'settings.dart';
@@ -82,6 +84,9 @@ class Net {
 
 enum GameMode { hits, hp }
 
+/// Whether a live match can be played by the people in the room.
+enum Gate { open, far, noPlace, oldVersion }
+
 extension GameModeInfo on GameMode {
   String get title => switch (this) {
         GameMode.hits => t('hits_mode'),
@@ -111,6 +116,7 @@ class PlayerState {
   final bool busy; // watching an ad: the next match waits
   final int xp, streak; // their rank, and wins in a row
   final int shots, landed, heads; // written by the player when the match ends
+  final int ver; // of their game; 0: from before hits needed a person in the picture
 
   PlayerState({
     required this.id,
@@ -139,6 +145,7 @@ class PlayerState {
     this.shots = 0,
     this.landed = 0,
     this.heads = 0,
+    this.ver = 0,
     this.shield = 0,
     this.worn = const [],
     this.frame = '',
@@ -157,6 +164,7 @@ class PlayerState {
   int? get accuracy => shots == 0 ? null : (landed * 100 / shots).round().clamp(0, 100);
 
   bool get hasLoc => lat != null && lng != null;
+  Spot? get spot => hasLoc ? Spot(lat!, lng!, acc ?? 10, locTs) : null;
 
   factory PlayerState.fromMap(String id, Map m) => PlayerState(
         id: id,
@@ -179,6 +187,7 @@ class PlayerState {
         shots: ((m['shots'] ?? 0) as num).toInt(),
         landed: ((m['landed'] ?? 0) as num).toInt(),
         heads: ((m['heads'] ?? 0) as num).toInt(),
+        ver: ((m['ver'] ?? 0) as num).toInt(),
         hits: ((m['hits'] ?? 0) as num).toInt(),
         kills: ((m['kills'] ?? 0) as num).toInt(),
         deaths: ((m['deaths'] ?? 0) as num).toInt(),
@@ -238,8 +247,41 @@ class MatchSession extends ChangeNotifier {
   DatabaseReference get meRef => room.child('players/$myId');
   PlayerState? get me => players[myId];
 
+  /// Players from this version on hit only a person whom the camera sees.
+  static const fairVer = 47;
+
+  /// This phone's place, shared from the waiting room on.
+  late final GeoTracker geo = GeoTracker(meRef, Net.now);
+
+  Future<void> locate() async {
+    await geo.start();
+    if (!_gone) notifyListeners();
+  }
+
+  /// How far I am from [id].
+  ({Near near, double metres}) reach(String id) => Reach.between(me?.spot, players[id]?.spot, Net.now());
+
+  ({Gate gate, String who, double metres}) get gate => gateOf(players, hostId, myId, Net.now());
+
+  static ({Gate gate, String who, double metres}) gateOf(Map<String, PlayerState> players, String hostId, String myId, int now) {
+    final here = players.values.where((p) => p.online || p.id == myId).toList();
+    if (here.length < 2) return (gate: Gate.open, who: '', metres: 0);
+    final old = here.where((p) => p.ver < fairVer).firstOrNull;
+    if (old != null) return (gate: Gate.oldVersion, who: old.name, metres: 0);
+    final from = here.where((p) => p.id == hostId).firstOrNull ?? here.firstWhere((p) => p.id == myId, orElse: () => here.first);
+    PlayerState? lost;
+    for (final p in here) {
+      if (p.id == from.id) continue;
+      final r = Reach.between(from.spot, p.spot, now);
+      if (r.near == Near.far) return (gate: Gate.far, who: p.id == myId ? from.name : p.name, metres: r.metres);
+      if (r.near == Near.unknown) lost ??= Reach.between(from.spot, from.spot, now).near == Near.unknown ? from : p;
+    }
+    return lost == null ? (gate: Gate.open, who: '', metres: 0) : (gate: Gate.noPlace, who: lost.name, metres: 0);
+  }
+
   static Map<String, Object?> _freshPlayer(String name, int color, String team) => {
         'name': name,
+        'ver': fairVer,
         'color': color,
         'shirt': Settings.shirtRgb,
         'legs': Settings.legsRgb,
@@ -306,7 +348,7 @@ class MatchSession extends ChangeNotifier {
     final b = ps.length - a;
     final existing = ps[Net.myId];
     if (existing is Map) {
-      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'shirt': Settings.shirtRgb, 'legs': Settings.legsRgb, 'shoes': Settings.shoesRgb, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win, 'xp': Progress.xp.value, 'streak': Honour.streak});
+      await s.room.child('players/${Net.myId}').update({'name': name, 'ver': fairVer, 'color': color, 'shirt': Settings.shirtRgb, 'legs': Settings.legsRgb, 'shoes': Settings.shoesRgb, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win, 'xp': Progress.xp.value, 'streak': Honour.streak});
     } else {
       await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
     }
@@ -341,6 +383,7 @@ class MatchSession extends ChangeNotifier {
         secs: ((v['secs'] ?? 0) as num).toDouble(),
       ));
     });
+    locate();
   }
 
   /// Picked by hand: another shirt than the one in the photo.
@@ -382,7 +425,7 @@ class MatchSession extends ChangeNotifier {
   Future<void> setBusy(bool on) => meRef.child('busy').set(on ? true : null).catchError((_) {});
 
   Future<void> start() async {
-    if (_starting || waiting) return;
+    if (_starting || waiting || gate.gate != Gate.open) return;
     _starting = true;
     try {
       await _start();
@@ -420,6 +463,7 @@ class MatchSession extends ChangeNotifier {
     final v = _raw;
     if (v['hostId'] == null && v['state'] == null) {
       closed = true;
+      geo.stop(); // or it would go on writing into a room that is gone
       notifyListeners();
       return;
     }
@@ -448,11 +492,18 @@ class MatchSession extends ChangeNotifier {
 
   Future<void> backToLobby() => room.update({'state': 'lobby', 'winner': null});
 
+  /// What the server asks to see before it takes a hit (database.rules.json).
+  Map<String, Object?> _proof(String to, double sure) => {'to': to, 'sure': double.parse(sure.toStringAsFixed(2)), 'm': reach(to).metres.round()};
+
   /// Shooter-side hit, or several gathered within a moment. Returns true if it killed the target.
-  Future<bool> hit({required String to, required HitZone zone, required double damage, required String weapon, int hits = 1, int beam = 0}) async {
+  /// [sure]: how surely the camera saw a person there. Nobody is hit without
+  /// one, or from further away than a match is played.
+  Future<bool> hit({required String to, required double sure, required HitZone zone, required double damage, required String weapon, int hits = 1, int beam = 0}) async {
     final mine = me, t = players[to];
     if (state != 'playing' || mine == null || t == null || !mine.alive || !t.alive || to == myId) return false;
     if (teams && mine.team == t.team) return false;
+    if (sure < leastSure || reach(to).near != Near.close) return false;
+    final proof = _proof(to, sure);
     final event = room.child('events').push(), hp = mode == GameMode.hp;
     Map<String, Object?> told(bool kill) => {
           'from': myId,
@@ -462,6 +513,8 @@ class MatchSession extends ChangeNotifier {
           'w': weapon,
           if (beam > 0) 'c': beam,
           'kill': kill,
+          'sure': proof['sure'],
+          'm': proof['m'],
           'ts': ServerValue.timestamp,
         };
     // a plate takes the hit first
@@ -475,6 +528,7 @@ class MatchSession extends ChangeNotifier {
     // writing back had to start over whenever the other player had moved.
     final way = Stopwatch()..start();
     await room.update({
+      'players/$myId/aim': proof,
       'players/$to/hitsTaken': ServerValue.increment(hits),
       'players/$myId/hits': ServerValue.increment(hits),
       if (hp && through > 0) 'players/$to/hp': ServerValue.increment(-through),
@@ -508,13 +562,14 @@ class MatchSession extends ChangeNotifier {
   }
 
   /// Smoke, flash or pulse landed on [to]: their phone shows it.
-  Future<void> affect(String to, Gear g) async {
+  Future<void> affect(String to, Gear g, {required double sure}) async {
     final p = players[to];
     if (state != 'playing' || p == null || !p.alive || to == myId) return;
     if (teams && me?.team == p.team) return;
+    if (sure < leastSure || reach(to).near != Near.close) return;
     final event = room.child('events').push();
     _clearLater(event);
-    await event.set({'from': myId, 'to': to, 'zone': 'fx', 'dmg': 0, 'w': 'FX_${g.name.toUpperCase()}', 'secs': g.rule.secs, 'kill': false, 'ts': ServerValue.timestamp});
+    await event.set({'from': myId, 'to': to, 'zone': 'fx', 'dmg': 0, 'w': 'FX_${g.name.toUpperCase()}', 'secs': g.rule.secs, 'kill': false, 'sure': _proof(to, sure)['sure'], 'm': _proof(to, sure)['m'], 'ts': ServerValue.timestamp});
   }
 
   Future<void> plate(double amount) => meRef.child('shield').set(amount);
@@ -545,6 +600,8 @@ class MatchSession extends ChangeNotifier {
     if (m == null || !m.alive || m.hp <= 0 || m.hp >= top) return;
     await meRef.child('hp').set(ServerValue.increment(math.min(amount, top - m.hp)));
   }
+
+  static const leastSure = .5;
 
   /// How long the last hit took to reach the server.
   static int lastHitMs = 0;
@@ -580,6 +637,7 @@ class MatchSession extends ChangeNotifier {
   bool _gone = false;
   void _hangUp() {
     _gone = true;
+    geo.stop();
     _soon?.cancel();
     _evSub?.cancel();
     for (final x in _subs) {

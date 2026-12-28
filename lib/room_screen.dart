@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'bgm.dart';
 import 'game_screen.dart';
+import 'geo.dart';
 import 'honour.dart';
 import 'hud.dart';
 import 'i18n.dart';
@@ -28,7 +29,7 @@ class RoomScreen extends StatefulWidget {
   State<RoomScreen> createState() => _RoomScreenState();
 }
 
-class _RoomScreenState extends State<RoomScreen> {
+class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   MatchSession get s => widget.session;
   bool _inGame = false;
 
@@ -37,12 +38,19 @@ class _RoomScreenState extends State<RoomScreen> {
     super.initState();
     Bgm.instance.enter(this, Scene.room);
     s.addListener(_onChange);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) s.locate(); // back from the phone's settings
   }
 
   @override
   void dispose() {
     Bgm.instance.leave(this);
     s.removeListener(_onChange);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -52,7 +60,7 @@ class _RoomScreenState extends State<RoomScreen> {
       Navigator.of(context).popUntil((r) => r.isFirst);
       return;
     }
-    if (s.state == 'playing' && !_inGame) {
+    if (s.state == 'playing' && !_inGame && s.gate.gate == Gate.open) {
       _inGame = true;
       final me = s.me;
       Navigator.of(context)
@@ -71,7 +79,8 @@ class _RoomScreenState extends State<RoomScreen> {
   Widget build(BuildContext context) {
     final ids = s.players.keys.toList()..sort((a, b) => a == s.hostId ? -1 : (b == s.hostId ? 1 : a.compareTo(b)));
     final me = s.me;
-    final canStart = ids.length >= 2 && !s.waiting;
+    final gate = s.gate, shut = gate.gate != Gate.open;
+    final canStart = ids.length >= 2 && !s.waiting && !shut;
     final w = weapons[s.weaponIndex.clamp(0, weapons.length - 1)];
     final pad = MediaQuery.of(context).padding;
     final clash = Who.clashes([for (final p in s.players.values) if (p.online) (color: p.color, team: p.team)], teams: s.teams, seen: [for (final p in s.players.values) if (p.online) p.shirt]);
@@ -135,6 +144,10 @@ class _RoomScreenState extends State<RoomScreen> {
                       ])
                     : _team(null, ids, me, w),
               ),
+              if (shut) ...[
+                const SizedBox(height: 8),
+                GateNote(gate: gate, trouble: s.geo.trouble, onTap: () => s.geo.fix().then((_) => s.locate())),
+              ],
               const SizedBox(height: 10),
               // footer: rules + start
               Row(textDirection: TextDirection.ltr, children: [
@@ -151,7 +164,7 @@ class _RoomScreenState extends State<RoomScreen> {
                 SizedBox(
                   width: 250,
                   child: s.isHost
-                      ? SlantButton(label: canStart ? t('start') : t('waiting'), color: kGo, height: 52, fontSize: canStart ? 28 : 18, onTap: canStart ? s.start : null)
+                      ? SlantButton(label: canStart ? t('start') : t(shut ? (gate.gate == Gate.noPlace ? 'gate_wait' : 'gate_shut') : 'waiting'), color: kGo, height: 52, fontSize: canStart ? 28 : 18, onTap: canStart ? s.start : null)
                       : SlantButton(label: t('ready'), color: kGo, height: 52, fontSize: 28),
                 ),
               ]),
@@ -371,6 +384,36 @@ class _CreateRoomSheetState extends State<CreateRoomSheet> {
             SlantButton(label: t('create'), color: kGo, height: 50, onTap: () => widget.onCreate(_mode, _target, _teams, _weapon, _grenades)),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Why a live match cannot start here, and what to do about it.
+class GateNote extends StatelessWidget {
+  final ({Gate gate, String who, double metres}) gate;
+  final GeoTrouble trouble;
+  final VoidCallback onTap;
+  const GateNote({super.key, required this.gate, required this.trouble, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = gate.gate == Gate.noPlace && trouble != GeoTrouble.none;
+    final text = switch (gate.gate) {
+      Gate.far => t('gate_far', [gate.who, far(gate.metres)]),
+      Gate.oldVersion => t('gate_old', [gate.who]),
+      _ => mine ? t('gate_fix') : t('gate_noloc', [gate.who]),
+    };
+    return Tap(
+      onTap: mine ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(color: const Color(0xE63A1420), border: Border.all(color: gate.gate == Gate.noPlace ? const Color(0xFFFFD34D) : kRed, width: 1.5)),
+        child: Row(textDirection: Lang.direction, children: [
+          Icon(gate.gate == Gate.oldVersion ? Icons.system_update : Icons.location_on, color: const Color(0xFFFFD34D), size: 22),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, textDirection: Lang.direction, maxLines: 2, overflow: TextOverflow.ellipsis, style: rubik(13, color: Colors.white, w: FontWeight.w700))),
+        ]),
       ),
     );
   }

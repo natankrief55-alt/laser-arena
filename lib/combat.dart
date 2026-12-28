@@ -89,7 +89,8 @@ class HitBook {
     return true;
   }
 
-  void add(String id, double damage, HitZone zone, int now) => _open.putIfAbsent(id, () => HitBatch(now)).add(damage, zone);
+  /// [sure]: how surely the camera saw a person there.
+  void add(String id, double damage, HitZone zone, int now, {double sure = 0}) => _open.putIfAbsent(id, () => HitBatch(now)).add(damage, zone, sure);
 
   /// The batches that are old enough to be sent.
   Map<String, HitBatch> due(int now, {int after = 220}) {
@@ -110,13 +111,14 @@ class HitBook {
 
 class HitBatch {
   final int since;
-  double damage = 0;
+  double damage = 0, sure = 0;
   int hits = 0;
   HitZone zone = HitZone.legs;
   HitBatch(this.since);
 
-  void add(double d, HitZone z) {
+  void add(double d, HitZone z, [double s = 0]) {
     damage += d;
+    sure = math.max(sure, s);
     hits++;
     if (z.index < zone.index) zone = z; // the best one is announced
   }

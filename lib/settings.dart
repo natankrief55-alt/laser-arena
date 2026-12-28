@@ -21,6 +21,7 @@ class Settings {
   static double buttonSize = 1, buttonAlpha = 1, buzz = 1;
   static bool share = false; // crash reports and usage numbers may be sent
   static bool speed = false; // numbers for play-tests
+  static bool why = false; // why each shot counted or not, for play-tests
   static bool saver = false; // fewer moving things and frames
   static bool turned = true; // already knows that the gun can be turned
   static int laser = 0;
@@ -72,6 +73,7 @@ class Settings {
     buzz = d('buzz', 1, .2, 1);
     saver = p.getBool('saver') ?? false;
     speed = p.getBool('speed') ?? false;
+    why = p.getBool('why') ?? false;
     share = p.getBool('share') ?? Insights.allowedAtFirst(Honour.country);
     turned = p.getBool('turned') ?? false;
     frame = p.getString('frame') ?? '';
@@ -107,6 +109,7 @@ class Settings {
     await p.setDouble('buzz', buzz);
     await p.setBool('saver', saver);
     await p.setBool('speed', speed);
+    await p.setBool('why', why);
     await p.setBool('share', share);
     await p.setString('frame', frame);
     await p.setString('win', win);

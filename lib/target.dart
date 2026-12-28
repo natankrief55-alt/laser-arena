@@ -57,12 +57,37 @@ class Target {
 
   /// How fast he moves across the picture by himself, in pixels a second.
   Offset speed = Offset.zero;
-  Target({required this.body, this.torso, this.thigh, this.headC, required this.headR, required this.torsoPoly, required this.limbs, required this.shoulders});
+
+  /// How certain the detector is of the points he is made of, 0..1.
+  final double sure;
+
+  /// Shoulders, hips and a knee, all clear and in the order of a person.
+  final bool whole;
+
+  int looks = 1; // pictures in a row with him
+  int backedAt = 0; // when his outline was last found as well
+  Target({this.sure = 1, this.whole = false, required this.body, this.torso, this.thigh, this.headC, required this.headR, required this.torsoPoly, required this.limbs, required this.shoulders});
 
   bool get legsOnly => headC == null && torsoPoly.isEmpty;
 
   /// The steadiest point of him.
   Offset get anchor => torso?.center ?? headC ?? body.center;
+
+  /// How much of him the outline agrees is a person, 0..1. The skeleton is
+  /// sometimes imagined on a bare wall or in the sky; the outline is looked for
+  /// by another way, and finds nothing there. Null when he is outside of it.
+  double? backing(Outline o) {
+    final h = headC;
+    final all = [
+      if (h != null) for (final (x, y) in const [(0.0, 0.0), (-.4, 0.0), (.4, 0.0), (0.0, -.4), (0.0, .4)]) h + Offset(x, y) * headR,
+      if (torsoPoly.isNotEmpty) ...[
+        for (final p in torsoPoly) Offset.lerp(p, torsoPoly.reduce((a, b) => a + b) / torsoPoly.length.toDouble(), .5)!,
+        torsoPoly.reduce((a, b) => a + b) / torsoPoly.length.toDouble(),
+      ],
+      for (final l in limbs) Offset.lerp(l.a, l.b, .5)!,
+    ].map(o.of).whereType<int>().toList();
+    return all.length < 2 ? null : all.reduce((a, b) => a + b) / all.length / 255;
+  }
 
   static bool _inPoly(Offset p, List<Offset> poly) {
     var inside = false;
@@ -216,8 +241,15 @@ class Target {
     limb(la, pt(PoseLandmarkType.leftFootIndex), legR * .6, HitZone.legs);
     limb(ra, pt(PoseLandmarkType.rightFootIndex), legR * .6, HitZone.legs);
 
+    const bones = [PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder, PoseLandmarkType.leftHip, PoseLandmarkType.rightHip, PoseLandmarkType.leftKnee, PoseLandmarkType.rightKnee, PoseLandmarkType.leftAnkle, PoseLandmarkType.rightAnkle, PoseLandmarkType.leftElbow, PoseLandmarkType.rightElbow, PoseLandmarkType.nose, PoseLandmarkType.leftEye, PoseLandmarkType.rightEye];
+    final seen = [for (final b in bones) if (pt(b) != null) pose.landmarks[b]!.likelihood];
+    final sl = pt(PoseLandmarkType.leftShoulder), sr = pt(PoseLandmarkType.rightShoulder), knee = lk ?? rk;
+    final whole = sl != null && sr != null && lh != null && rh != null && knee != null && math.max(sl.dy, sr.dy) < math.min(lh.dy, rh.dy) && (lh.dy + rh.dy) / 2 < knee.dy;
+
     Rect box(Iterable<Offset> all) => all.map((p) => p & Size.zero).reduce((a, b) => a.expandToInclude(b));
     return Target(
+      sure: seen.isEmpty ? 0 : seen.reduce((a, b) => a + b) / seen.length,
+      whole: whole,
       body: box([
         if (headC != null) ...[headC - Offset(headR, headR), headC + Offset(headR, headR)],
         ...poly,
@@ -248,7 +280,12 @@ class TargetTrack {
 
   /// [taken]: when the picture was taken. [slid]: how far the whole view moved
   /// in the picture since the one before, because the phone turned.
-  void update(List<Target> t, int now, {int? taken, Offset slid = Offset.zero}) {
+  void update(List<Target> t, int now, {int? taken, Offset slid = Offset.zero, Outline? outline, double high = 720}) {
+    _high = high;
+    if (outline != null) _outlined = now;
+    for (final n in t) {
+      if (outline != null && (n.backing(outline) ?? 0) >= .5) n.backedAt = now;
+    }
     final at = taken ?? now, gap = (at - _taken) / 1000;
     if (t.isEmpty && now - _seen < holdMs) {
       _owed += slid;
@@ -264,6 +301,10 @@ class TargetTrack {
         Target? was;
         for (final o in _now) {
           if ((o.body.center - c).distance < n.shoulders * 1.2 && (was == null || (o.body.center - c).distance < (was.body.center - c).distance)) was = o;
+        }
+        if (was != null) {
+          n.looks = was.looks + 1;
+          n.backedAt = math.max(n.backedAt, was.backedAt);
         }
         if (was != null && gap > .02 && gap < .5) {
           // from what both pictures show: an arm coming into view is not a step
@@ -283,4 +324,19 @@ class TargetTrack {
   }
 
   List<Target> at(int now) => now - _seen < holdMs + 250 ? _now : const [];
+
+  int _outlined = -9999;
+  double _high = 720;
+
+  /// Only those who are surely people: the only ones who can be hit.
+  List<Target> real(int now) => at(now).where((t) => _isReal(t, now)).toList();
+
+  bool _isReal(Target t, int now) {
+    if (t.looks < 2 || t.sure < .5) return false;
+    if (t.backedAt > 0 && now - t.backedAt < 800) return true;
+    // the outline does not reach people some ten metres away, and some phones
+    // have none: then the whole body must be clear, and stay so
+    final small = t.shoulders < _high * .066, blind = now - _outlined > 1500;
+    return (small || blind) && t.whole && t.sure >= .8 && t.looks >= 5;
+  }
 }
