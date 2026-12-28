@@ -24,12 +24,13 @@ class Settings {
   static bool saver = false; // fewer moving things and frames
   static bool turned = true; // already knows that the gun can be turned
   static int laser = 0;
-  static Color? legs; // the trousers' colour, from a photo
+  static Color? legs, shoes; // their colours, from a photo
   static Color? shirt; // the shirt's real colour, from a photo; null: only the one picked from the list
 
   static int? _rgb(Color? c) => c == null ? null : c.toARGB32() & 0xFFFFFF;
   static int? get shirtRgb => _rgb(shirt);
   static int? get legsRgb => _rgb(legs);
+  static int? get shoesRgb => _rgb(shoes);
 
   static void resetControls() {
     lefty = false;
@@ -78,6 +79,7 @@ class Settings {
     Color? worn(String k) => p.getInt(k) == null ? null : Color(0xFF000000 | p.getInt(k)!);
     shirt = worn('shirtRgb');
     legs = worn('legsRgb');
+    shoes = worn('shoesRgb');
     // the sounds were mixed anew: levels chosen for the old mix no longer fit
     if (p.getInt('mix') != 2) {
       volume = 1;
@@ -108,7 +110,7 @@ class Settings {
     await p.setBool('share', share);
     await p.setString('frame', frame);
     await p.setString('win', win);
-    for (final (k, v) in [('shirtRgb', shirtRgb), ('legsRgb', legsRgb)]) {
+    for (final (k, v) in [('shirtRgb', shirtRgb), ('legsRgb', legsRgb), ('shoesRgb', shoesRgb)]) {
       v == null ? await p.remove(k) : await p.setInt(k, v);
     }
   }

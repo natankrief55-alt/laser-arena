@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'hud.dart';
 import 'i18n.dart';
 import 'progress.dart';
+import 'settings.dart';
 import 'signature.dart';
 import 'ui.dart';
 import 'weapons.dart';
@@ -116,12 +117,12 @@ class StreakTag extends StatelessWidget {
 class PlayerCard extends StatelessWidget {
   final String name, gun, frame;
   final int xp, kills, wins, matches, best;
-  final VoidCallback? onSettings; // only on one's own card
-  const PlayerCard({super.key, required this.name, this.gun = '', this.frame = '', this.xp = 0, this.kills = 0, this.wins = 0, this.matches = 0, this.best = 0, this.onSettings});
+  final VoidCallback? onSettings, onPhoto; // only on one's own card
+  const PlayerCard({super.key, required this.name, this.gun = '', this.frame = '', this.xp = 0, this.kills = 0, this.wins = 0, this.matches = 0, this.best = 0, this.onSettings, this.onPhoto});
 
-  factory PlayerCard.of(Map m, {VoidCallback? onSettings}) {
+  factory PlayerCard.of(Map m, {VoidCallback? onSettings, VoidCallback? onPhoto}) {
     int n(String k) => (m[k] as num?)?.toInt() ?? 0;
-    return PlayerCard(name: '${m['name'] ?? '?'}', gun: '${m['gun'] ?? ''}', frame: '${m['frame'] ?? ''}', xp: n('xp'), kills: n('kills'), wins: n('wins'), matches: n('matches'), best: n('best'), onSettings: onSettings);
+    return PlayerCard(name: '${m['name'] ?? '?'}', gun: '${m['gun'] ?? ''}', frame: '${m['frame'] ?? ''}', xp: n('xp'), kills: n('kills'), wins: n('wins'), matches: n('matches'), best: n('best'), onSettings: onSettings, onPhoto: onPhoto);
   }
 
   static Future<void> open(BuildContext context, PlayerCard card) => showDialog<void>(
@@ -170,7 +171,15 @@ class PlayerCard extends StatelessWidget {
             Row(children: [number('kills_l', kills), number('wins_l', wins), number('rank_fights', matches), number('best_run', best)]),
             if (onSettings != null) ...[
               const SizedBox(height: 10),
-              SlantButton(label: t('settings'), color: const Color(0xFF22303F), height: 36, fontSize: 18, onTap: onSettings),
+              Row(children: [
+                if (onPhoto != null) ...[
+                  Expanded(flex: 3, child: SlantButton(label: t('body_photo'), color: kGo, height: 40, fontSize: 18, onTap: onPhoto)),
+                  const SizedBox(width: 8),
+                  for (final c in [Settings.shirt, Settings.legs, Settings.shoes])
+                    if (c != null) Container(width: 20, height: 20, margin: const EdgeInsetsDirectional.only(end: 6), decoration: BoxDecoration(color: c, shape: BoxShape.circle, border: Border.all(color: Colors.white70, width: 1.5))),
+                ],
+                Expanded(flex: 2, child: SlantButton(label: t('settings'), color: const Color(0xFF22303F), height: 40, fontSize: 18, onTap: onSettings)),
+              ]),
             ],
           ]),
         ),

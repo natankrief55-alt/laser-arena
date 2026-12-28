@@ -6,14 +6,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'body_photo.dart';
 import 'hud.dart';
 import 'i18n.dart';
+import 'settings.dart';
 import 'ui.dart';
 import 'weapons.dart';
 import 'who.dart';
 
 /// What the player wears, as the others' cameras see it.
-typedef Clothes = ({Color shirt, Color? legs});
+typedef Clothes = ({Color shirt, Color? legs, Color? shoes});
 
 /// The real colours of the shirt and the trousers, taken from pictures of them,
 /// by the back or the selfie camera. The pictures stay on the phone and are
@@ -21,11 +23,20 @@ typedef Clothes = ({Color shirt, Color? legs});
 class ShirtPhoto extends StatefulWidget {
   const ShirtPhoto({super.key});
 
+  /// Keeps them for the next matches. Returns the closest shirt on the list.
+  static Future<int> wear(Clothes c) async {
+    Settings.shirt = c.shirt;
+    Settings.legs = c.legs;
+    Settings.shoes = c.shoes;
+    await Settings.save();
+    return nearest(c.shirt);
+  }
+
   /// Asks first, the first time. Null: nothing was chosen.
   static Future<Clothes?> take(BuildContext context) async {
     final p = await SharedPreferences.getInstance();
     if (!context.mounted) return null;
-    if (p.getBool('shirtPhotoOk') != true) {
+    if (p.getBool('bodyPhotoOk') != true) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -40,10 +51,10 @@ class ShirtPhoto extends StatefulWidget {
         ),
       );
       if (ok != true || !context.mounted) return null;
-      await p.setBool('shirtPhotoOk', true);
+      await p.setBool('bodyPhotoOk', true);
       if (!context.mounted) return null;
     }
-    return Navigator.of(context).push<Clothes>(MaterialPageRoute(builder: (_) => const ShirtPhoto()));
+    return Navigator.of(context).push<Clothes>(MaterialPageRoute(builder: (_) => const BodyPhoto()));
   }
 
   /// The middle value of each channel over the centre of an RGBA picture, so a
@@ -158,11 +169,11 @@ class _ShirtPhotoState extends State<ShirtPhoto> {
     }
   }
 
-  void _skip() => Navigator.of(context).pop((shirt: _shirt!, legs: null));
+  void _skip() => Navigator.of(context).pop((shirt: _shirt!, legs: null, shoes: null));
 
   void _keep() {
     final c = _got!.color, s = _shirt;
-    if (s != null) return Navigator.of(context).pop((shirt: s, legs: c));
+    if (s != null) return Navigator.of(context).pop((shirt: s, legs: c, shoes: null));
     setState(() {
       _shirt = c;
       _got = null;

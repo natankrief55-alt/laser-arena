@@ -7,7 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
+import 'package:laser_arena/body_photo.dart';
 import 'package:laser_arena/home_screen.dart';
+import 'package:laser_arena/honour.dart';
 import 'package:laser_arena/i18n.dart';
 import 'package:laser_arena/i18n.dart' as i18n;
 import 'package:laser_arena/match.dart';
@@ -79,7 +82,7 @@ void main() {
   setUp(() {
     Lang.index.value = 0;
     Settings.saver = true;
-    Settings.shirt = Settings.legs = null;
+    Settings.shirt = Settings.legs = Settings.shoes = null;
     final n = DateTime.now();
     SharedPreferences.setMockInitialValues({'name': 'נתן', 'color': 1, 'xp': 2600, 'giftShown': '${n.year}-${n.month}-${n.day}'});
   });
@@ -137,7 +140,7 @@ void main() {
     await t.tap(find.text(i18n.t('cancel')));
     await run(t, 500);
     expect(find.byType(ShirtPhoto), findsNothing);
-    expect((await SharedPreferences.getInstance()).getBool('shirtPhotoOk'), isNull);
+    expect((await SharedPreferences.getInstance()).getBool('bodyPhotoOk'), isNull);
     await t.tap(find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration! as BoxDecoration).color == shirtColors[2].color).first);
     await run(t, 300);
     expect(Settings.shirt, isNull);
@@ -171,6 +174,44 @@ void main() {
     expect(Who.clashes([(color: 1, team: 'A'), (color: 1, team: 'B')], teams: true, seen: [dark, dark]), {1});
   });
 
+  test('a whole body, however the phone was held: shirt, trousers and shoes', () {
+    const w = 300, h = 400, shirt = Color(0xFF1E7F86), legs = Color(0xFF3B5378), shoes = Color(0xFFE8E4DA);
+    const at = {
+      PoseLandmarkType.leftShoulder: Offset(180, 100), PoseLandmarkType.rightShoulder: Offset(120, 100), PoseLandmarkType.leftHip: Offset(170, 200), PoseLandmarkType.rightHip: Offset(130, 200),
+      PoseLandmarkType.leftKnee: Offset(170, 280), PoseLandmarkType.rightKnee: Offset(130, 280), PoseLandmarkType.leftAnkle: Offset(172, 345), PoseLandmarkType.rightAnkle: Offset(128, 345),
+      PoseLandmarkType.leftHeel: Offset(172, 358), PoseLandmarkType.rightHeel: Offset(128, 358), PoseLandmarkType.leftFootIndex: Offset(195, 362), PoseLandmarkType.rightFootIndex: Offset(105, 362),
+    };
+    Pose pose([Set<PoseLandmarkType> hidden = const {}]) => Pose(landmarks: {for (final e in at.entries) e.key: PoseLandmark(type: e.key, x: e.value.dx, y: e.value.dy, z: 0, likelihood: hidden.contains(e.key) ? .1 : .9)});
+    List<int> rgb(Color c) => [(c.r * 255).round(), (c.g * 255).round(), (c.b * 255).round()];
+    final img = cloth(w, h, (x, y) => x < 95 || x > 205 ? [90, 140, 60] : y < 85 ? [200, 160, 140] : y < 200 ? rgb(shirt) : y < 340 ? rgb(legs) : y < 368 ? rgb(shoes) : [120, 90, 60]);
+    final got = BodyPhoto.read(img, w, h, pose())!;
+    expect((got.shirt, got.legs, got.shoes), (shirt, legs, shoes));
+    expect(BodyPhoto.upright(pose(), w, h), isTrue);
+    final part = BodyPhoto.read(img, w, h, pose({PoseLandmarkType.leftHeel, PoseLandmarkType.rightHeel}))!;
+    expect((part.legs, part.shoes), (legs, null));
+    expect(BodyPhoto.read(img, w, h, pose({PoseLandmarkType.leftHip})), isNull);
+    for (final q in [1, 2, 3]) {
+      final a = BodyPhoto.turned(img, w, h, q), b = BodyPhoto.turned(a.rgba, a.w, a.h, 4 - q);
+      expect((b.w, b.h), (w, h));
+      expect(b.rgba, img);
+    }
+  });
+
+  testWidgets('the card on the home screen opens the camera, after a yes', (t) async {
+    phone(t);
+    Settings.shirt = const Color(0xFF1E7F86);
+    Settings.legs = const Color(0xFF3B5378);
+    Settings.shoes = const Color(0xFFE8E4DA);
+    var asked = 0;
+    await t.pumpWidget(app(Scaffold(backgroundColor: Colors.black, body: Center(child: PlayerCard(name: 'נתן', gun: 'rifle', xp: 2600, kills: 41, wins: 6, matches: 19, best: 3, onSettings: () {}, onPhoto: () => asked++)))));
+    await run(t, 300);
+    expect(drawn(t), isNull);
+    await shot(t, 'card');
+    await t.tap(find.text(i18n.t('body_photo')));
+    await run(t, 300);
+    expect(asked, 1);
+  });
+
   test('same shirts, other trousers: told apart, but only when everybody\'s are known', () {
     const red = Color(0xFFC8282D), jeans = Color(0xFF3B5378), sand = Color(0xFFB9A27C);
     List<double> rgb(Color c, double k) => [c.r * 255 * k, c.g * 255 * k, c.b * 255 * k];
@@ -185,21 +226,23 @@ void main() {
   test('any clothes in any light: the wrong side is almost never hurt, and trousers help', () {
     final rnd = math.Random(7);
     Color any() => HSVColor.fromAHSV(1, rnd.nextDouble() * 360, rnd.nextDouble() * .9, .12 + rnd.nextDouble() * .8).toColor();
-    var wrong = [0, 0], right = [0, 0];
+    var wrong = [0, 0, 0], right = [0, 0, 0];
     const n = 20000;
     for (var i = 0; i < n; i++) {
-      final fs = any(), ps = i.isEven ? fs : any(), fl = any(), pl = any(), k = .5 + rnd.nextDouble() * .7, warm = rnd.nextDouble() * 24 - 12;
+      final fs = any(), ps = i.isEven ? fs : any(), fl = any(), pl = any(), fb = any(), pb = any(), k = .5 + rnd.nextDouble() * .7, warm = rnd.nextDouble() * 24 - 12;
       List<double> see(Color c) => [c.r * 255 * k + warm, c.g * 255 * k, c.b * 255 * k - warm].map((x) => (x + rnd.nextDouble() * 12 - 6).clamp(0.0, 255.0)).toList();
-      final all = [Suspect('foe', fs, legs: fl), Suspect('pal', ps, ours: true, legs: pl)];
-      for (final low in [0, 1]) {
-        if (Who.of(see(ps), all, legs: low == 0 ? null : see(pl)).sure == Sure.enemy) wrong[low]++;
-        if (Who.of(see(fs), all, legs: low == 0 ? null : see(fl)).sure == Sure.enemy) right[low]++;
+      final all = [Suspect('foe', fs, legs: fl, shoes: fb), Suspect('pal', ps, ours: true, legs: pl, shoes: pb)];
+      for (final low in [0, 1, 2]) {
+        if (Who.of(see(ps), all, legs: low == 0 ? null : see(pl), shoes: low < 2 ? null : see(pb)).sure == Sure.enemy) wrong[low]++;
+        if (Who.of(see(fs), all, legs: low == 0 ? null : see(fl), shoes: low < 2 ? null : see(fb)).sure == Sure.enemy) right[low]++;
       }
     }
     // ignore: avoid_print
-    print('WRONG shirt ${wrong[0] * 100 / n}% with legs ${wrong[1] * 100 / n}%  RIGHT shirt ${right[0] * 100 / n}% with legs ${right[1] * 100 / n}%');
+    print('WRONG shirt ${wrong[0] * 100 / n}% with legs ${wrong[1] * 100 / n}%  RIGHT shirt ${right[0] * 100 / n}% with legs ${right[1] * 100 / n}%  SHOES TOO wrong ${wrong[2] * 100 / n}% right ${right[2] * 100 / n}%');
     expect(right[1], greaterThan(right[0]));
+    expect(right[2], greaterThan(right[1]));
     expect(wrong[1] / n, lessThan(.02));
+    expect(wrong[2] / n, lessThan(.02));
   });
 
   test('every rank has a picture for the plate', () {

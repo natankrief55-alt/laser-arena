@@ -26,6 +26,7 @@ import 'season.dart';
 import 'season_screen.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
+import 'shirt_photo.dart';
 import 'shop.dart';
 import 'signature.dart';
 import 'store_screen.dart';
@@ -545,7 +546,16 @@ class _HomeScreenState extends State<HomeScreen> {
         insetPadding: const EdgeInsets.all(14),
         child: FutureBuilder(
           future: got,
-          builder: (_, s) => PlayerCard.of({...?s.data, ...mine}, onSettings: () {
+          builder: (_, s) => PlayerCard.of({...?s.data, ...mine}, onPhoto: () async {
+            Navigator.of(ctx).pop();
+            final c = await ShirtPhoto.take(context);
+            if (c == null) return;
+            final near = await ShirtPhoto.wear(c);
+            if (!mounted) return;
+            setState(() => _color = near);
+            await _saveProfile();
+            if (mounted) _card();
+          }, onSettings: () {
             Navigator.of(ctx).pop();
             _settings();
           }),

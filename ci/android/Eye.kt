@@ -152,15 +152,17 @@ class Eye(private val activity: Activity, messenger: BinaryMessenger) {
                 val people = ArrayList<DoubleArray>()
                 val shirts = ArrayList<DoubleArray?>()
                 val legs = ArrayList<DoubleArray?>()
+                val shoes = ArrayList<DoubleArray?>()
                 for ((found, x, y) in listOf(Triple(whole, 0, 0), Triple(near, nx, ny))) {
                     if (!found.isSuccessful || found.result.allPoseLandmarks.isEmpty()) continue
                     val p = points(found.result, x, y, if (found === near) nw else w, if (found === near) nh else h)
                     people += p
                     shirts += shirt(proxy, turn, w, h, p)
                     legs += thighs(proxy, turn, w, h, p)
+                    shoes += feet(proxy, turn, w, h, p)
                 }
                 val news = mapOf(
-                    "w" to w, "h" to h, "age" to age(proxy.imageInfo.timestamp), "people" to people, "shirts" to shirts, "legs" to legs,
+                    "w" to w, "h" to h, "age" to age(proxy.imageInfo.timestamp), "people" to people, "shirts" to shirts, "legs" to legs, "shoes" to shoes,
                     "outline" to if (outline.isSuccessful) small(outline.result) else null, "at" to listOf(nx, ny, nw, nh),
                 )
                 main.post { if (mine == round) sink?.success(news) }
@@ -254,6 +256,24 @@ class Eye(private val activity: Activity, messenger: BinaryMessenger) {
             for (j in 0 until 6) for (side in -1..1) {
                 val t = .2f + .4f * j / 5
                 spots += PointF(a.x + dx * t - dy * .05f * side, a.y + dy * t + dx * .05f * side)
+            }
+        }
+        return colour(proxy, turn, w, h, spots)
+    }
+
+    /** Shoes: between heel and toe, a little above the sole. Too small far away. */
+    private fun feet(proxy: ImageProxy, turn: Int, w: Int, h: Int, p: DoubleArray): DoubleArray? {
+        fun at(t: Int) = if (p[t * 3 + 2] > .6) PointF(p[t * 3].toFloat(), p[t * 3 + 1].toFloat()) else null
+        val spots = ArrayList<PointF>(10)
+        for ((ankle, heel, toe) in listOf(Triple(PoseLandmark.LEFT_ANKLE, PoseLandmark.LEFT_HEEL, PoseLandmark.LEFT_FOOT_INDEX), Triple(PoseLandmark.RIGHT_ANKLE, PoseLandmark.RIGHT_HEEL, PoseLandmark.RIGHT_FOOT_INDEX))) {
+            val a = at(ankle) ?: continue
+            val b = at(heel) ?: continue
+            val c = at(toe) ?: continue
+            if (Math.hypot((b.x - c.x).toDouble(), (b.y - c.y).toDouble()) < 8) continue
+            for (j in 0 until 5) {
+                val t = .25f + .12f * j
+                val x = b.x + (c.x - b.x) * t; val y = b.y + (c.y - b.y) * t
+                spots += PointF(x + (a.x - x) * .2f, y + (a.y - y) * .2f)
             }
         }
         return colour(proxy, turn, w, h, spots)

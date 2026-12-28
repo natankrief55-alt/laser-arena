@@ -20,12 +20,13 @@ class Sighting {
   /// From the points the phone's own side found (ci/android/Eye.kt).
   factory Sighting.of(Map m) {
     final size = Size((m['w'] as num).toDouble(), (m['h'] as num).toDouble());
-    final people = <Target>[], shirts = m['shirts'] as List, legs = m['legs'] as List?;
+    final people = <Target>[], shirts = m['shirts'] as List, legs = m['legs'] as List?, shoes = m['shoes'] as List?;
     for (final (i, p) in (m['people'] as List).indexed) {
       final t = Target.fromPose(poseOf(p as List), size);
       if (t == null) continue;
       if (t.torso != null) t.shirt = (shirts[i] as List?)?.cast<double>().toList();
       t.legs = (legs?[i] as List?)?.cast<double>().toList();
+      t.shoes = (shoes?[i] as List?)?.cast<double>().toList();
       // the whole picture and the closer look may both have found him
       final same = people.where((o) => (o.anchor - t.anchor).distance < math.max(o.shoulders, t.shoulders) * .7 || (o.headC != null && t.headC != null && (o.headC! - t.headC!).distance < o.shoulders * .5)).firstOrNull;
       if (same == null) {
@@ -34,6 +35,7 @@ class Sighting {
         same.closer = t;
         same.shirt ??= t.shirt;
         same.legs ??= t.legs;
+        same.shoes ??= t.shoes;
       }
     }
     final mask = m['outline'], at = m['at'] as List?;

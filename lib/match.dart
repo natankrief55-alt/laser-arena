@@ -98,7 +98,7 @@ class PlayerState {
   final String name;
   final int color;
   final String team;
-  final int? shirtRgb, legsRgb; // from photos of them
+  final int? shirtRgb, legsRgb, shoesRgb; // from photos of them
   final double hp, shield;
   final List<String> worn; // rare guns they carry
   final String frame, win; // their card's frame and their way to celebrate
@@ -118,6 +118,7 @@ class PlayerState {
     required this.color,
     this.shirtRgb,
     this.legsRgb,
+    this.shoesRgb,
     required this.team,
     required this.hp,
     required this.hits,
@@ -148,6 +149,7 @@ class PlayerState {
   Color get shirt => shirtRgb == null ? shirtColors[color].color : Color(0xFF000000 | shirtRgb!);
 
   Color? get legs => legsRgb == null ? null : Color(0xFF000000 | legsRgb!);
+  Color? get shoes => shoesRgb == null ? null : Color(0xFF000000 | shoesRgb!);
 
   /// Their rare version of gun number [i], if they have one.
   Signature? rare(int i) => worn.map(Signature.byId).where((s) => s != null && s.weaponIndex == i).firstOrNull;
@@ -162,6 +164,7 @@ class PlayerState {
         color: ((m['color'] ?? 0) as num).toInt().clamp(0, shirtColors.length - 1),
         shirtRgb: (m['shirt'] as num?)?.toInt(),
         legsRgb: (m['legs'] as num?)?.toInt(),
+        shoesRgb: (m['shoes'] as num?)?.toInt(),
         team: m['team'] == 'B' ? 'B' : 'A',
         // shots landing at the same moment may take it a little below nothing
         hp: math.max(0, ((m['hp'] ?? Combat.hp) as num).toDouble()),
@@ -240,6 +243,7 @@ class MatchSession extends ChangeNotifier {
         'color': color,
         'shirt': Settings.shirtRgb,
         'legs': Settings.legsRgb,
+        'shoes': Settings.shoesRgb,
         'team': team,
         'hp': Combat.hp,
         'hits': 0,
@@ -302,7 +306,7 @@ class MatchSession extends ChangeNotifier {
     final b = ps.length - a;
     final existing = ps[Net.myId];
     if (existing is Map) {
-      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'shirt': Settings.shirtRgb, 'legs': Settings.legsRgb, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win, 'xp': Progress.xp.value, 'streak': Honour.streak});
+      await s.room.child('players/${Net.myId}').update({'name': name, 'color': color, 'shirt': Settings.shirtRgb, 'legs': Settings.legsRgb, 'shoes': Settings.shoesRgb, 'online': true, 'worn': Loadout.worn.join(','), 'frame': Settings.frame, 'win': Settings.win, 'xp': Progress.xp.value, 'streak': Honour.streak});
     } else {
       await s.room.child('players/${Net.myId}').set(_freshPlayer(name, color, a <= b ? 'A' : 'B'));
     }

@@ -12,14 +12,16 @@ class Suspect {
   final String id;
   final bool ours, out;
   final Color shirt;
-  final Color? legs; // trousers, when they were photographed
+  final Color? legs, shoes; // when they were photographed
 
   /// How far from where the phone points their own phone says they are: 0 right
   /// there, 1 at the edge of what is possible. Null: not known.
   final double? off;
-  const Suspect(this.id, this.shirt, {this.ours = false, this.out = false, this.off, this.legs});
+  const Suspect(this.id, this.shirt, {this.ours = false, this.out = false, this.off, this.legs, this.shoes});
   bool get enemy => !ours && !out;
 }
+
+typedef _Low = ({List<double>? legs, List<double>? shoes});
 
 enum Sure { enemy, ours, out, unsure, nobody }
 
@@ -52,27 +54,30 @@ class Who {
 
   static double _place(Suspect s) => (s.off ?? .5) * .3;
   static double _colour(List<double>? shirt, Suspect s) => (shirt == null ? .5 : (colourGap(shirt, s.shirt) / 250).clamp(0.0, 1.0)) * .7;
-  // the legs say half as much as the shirt: often in the shade, or hidden
-  static double _low(List<double>? legs, Suspect s) => legs == null || s.legs == null ? 0 : (colourGap(legs, s.legs!) / 250).clamp(0.0, 1.0) * .35;
-  static double _misfit(List<double>? shirt, List<double>? legs, Suspect s) => _place(s) + _colour(shirt, s) + _low(legs, s);
+  // the legs say half as much as the shirt: often in the shade, or hidden.
+  // Shoes are a few points of the picture, on a floor that colours them.
+  static double _part(List<double>? seen, Color? worn, double share) => seen == null || worn == null ? 0 : (colourGap(seen, worn) / 250).clamp(0.0, 1.0) * share;
+  static double _low(_Low l, Suspect s) => _part(l.legs, s.legs, .35) + _part(l.shoes, s.shoes, .14);
+  static double _misfit(List<double>? shirt, _Low low, Suspect s) => _place(s) + _colour(shirt, s) + _low(low, s);
 
   /// How much better [a] fits than [b].
-  static double _better(List<double>? shirt, List<double>? legs, Suspect a, Suspect b) =>
+  static double _better(List<double>? shirt, _Low low, Suspect a, Suspect b) =>
       _place(b) -
       _place(a) +
       (_close(a.shirt, b.shirt) ? 0 : _colour(shirt, b) - _colour(shirt, a)) +
-      (legs == null || _close(a.legs!, b.legs!) ? 0 : _low(legs, b) - _low(legs, a));
+      (low.legs == null || _close(a.legs!, b.legs!) ? 0 : _part(low.legs, b.legs, .35) - _part(low.legs, a.legs, .35)) +
+      (low.shoes == null || _close(a.shoes!, b.shoes!) ? 0 : _part(low.shoes, b.shoes, .14) - _part(low.shoes, a.shoes, .14));
 
   /// Who the person wearing [shirt] is. An enemy is named only when nobody of
   /// ours, and nobody already out, fits about as well.
-  /// The [legs] count only when everybody's are known, or those who gave none would gain.
-  static ({String? id, Sure sure}) of(List<double>? shirt, Iterable<Suspect> all, {List<double>? legs}) {
+  /// The [legs] and [shoes] count only when everybody's are known, or those who gave none would gain.
+  static ({String? id, Sure sure}) of(List<double>? shirt, Iterable<Suspect> all, {List<double>? legs, List<double>? shoes}) {
     if (all.isEmpty) return (id: null, sure: Sure.nobody);
-    if (all.any((s) => s.legs == null)) legs = null;
+    final low = (legs: all.any((s) => s.legs == null) ? null : legs, shoes: all.any((s) => s.shoes == null) ? null : shoes);
     Suspect? foe, other;
     var foeFit = 9.0, otherFit = 9.0;
     for (final s in all) {
-      final m = _misfit(shirt, legs, s);
+      final m = _misfit(shirt, low, s);
       if (s.enemy && m < foeFit) {
         foe = s;
         foeFit = m;
@@ -81,7 +86,7 @@ class Who {
         otherFit = m;
       }
     }
-    if (foe != null && all.every((s) => s.enemy || _better(shirt, legs, foe!, s) >= margin)) return (id: foe.id, sure: Sure.enemy);
+    if (foe != null && all.every((s) => s.enemy || _better(shirt, low, foe!, s) >= margin)) return (id: foe.id, sure: Sure.enemy);
     if (other != null && (foe == null || otherFit + margin <= foeFit)) return (id: other.id, sure: other.ours ? Sure.ours : Sure.out);
     return (id: null, sure: Sure.unsure);
   }
