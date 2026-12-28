@@ -151,14 +151,16 @@ class Eye(private val activity: Activity, messenger: BinaryMessenger) {
                 val ny = (h - nh) / 2
                 val people = ArrayList<DoubleArray>()
                 val shirts = ArrayList<DoubleArray?>()
+                val legs = ArrayList<DoubleArray?>()
                 for ((found, x, y) in listOf(Triple(whole, 0, 0), Triple(near, nx, ny))) {
                     if (!found.isSuccessful || found.result.allPoseLandmarks.isEmpty()) continue
                     val p = points(found.result, x, y, if (found === near) nw else w, if (found === near) nh else h)
                     people += p
                     shirts += shirt(proxy, turn, w, h, p)
+                    legs += thighs(proxy, turn, w, h, p)
                 }
                 val news = mapOf(
-                    "w" to w, "h" to h, "age" to age(proxy.imageInfo.timestamp), "people" to people, "shirts" to shirts,
+                    "w" to w, "h" to h, "age" to age(proxy.imageInfo.timestamp), "people" to people, "shirts" to shirts, "legs" to legs,
                     "outline" to if (outline.isSuccessful) small(outline.result) else null, "at" to listOf(nx, ny, nw, nh),
                 )
                 main.post { if (mine == round) sink?.success(news) }
@@ -232,13 +234,36 @@ class Eye(private val activity: Activity, messenger: BinaryMessenger) {
         val wide = Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
         val c = at(PoseLandmark.RIGHT_HIP) ?: PointF(b.x, b.y + wide * 1.4f)
         val d = at(PoseLandmark.LEFT_HIP) ?: PointF(a.x, a.y + wide * 1.4f)
-        val yp = proxy.planes[0]; val up = proxy.planes[1]; val vp = proxy.planes[2]
-        var r = 0.0; var g = 0.0; var bl = 0.0; var n = 0
+        val spots = ArrayList<PointF>(36)
         for (i in 0 until 6) for (j in 0 until 6) {
             // inside the four corners, away from the arms and the edges
             val s = .25f + .5f * i / 5; val t = .15f + .5f * j / 5
-            val x = (a.x * (1 - s) + b.x * s) * (1 - t) + (d.x * (1 - s) + c.x * s) * t
-            val y = (a.y * (1 - s) + b.y * s) * (1 - t) + (d.y * (1 - s) + c.y * s) * t
+            spots += PointF((a.x * (1 - s) + b.x * s) * (1 - t) + (d.x * (1 - s) + c.x * s) * t, (a.y * (1 - s) + b.y * s) * (1 - t) + (d.y * (1 - s) + c.y * s) * t)
+        }
+        return colour(proxy, turn, w, h, spots)
+    }
+
+    /** Trousers, a skirt or shorts: the upper part of whichever thighs show. */
+    private fun thighs(proxy: ImageProxy, turn: Int, w: Int, h: Int, p: DoubleArray): DoubleArray? {
+        fun at(t: Int) = if (p[t * 3 + 2] > .5) PointF(p[t * 3].toFloat(), p[t * 3 + 1].toFloat()) else null
+        val spots = ArrayList<PointF>(48)
+        for ((hip, knee) in listOf(PoseLandmark.LEFT_HIP to PoseLandmark.LEFT_KNEE, PoseLandmark.RIGHT_HIP to PoseLandmark.RIGHT_KNEE)) {
+            val a = at(hip) ?: continue
+            val b = at(knee) ?: continue
+            val dx = b.x - a.x; val dy = b.y - a.y
+            for (j in 0 until 6) for (side in -1..1) {
+                val t = .2f + .4f * j / 5
+                spots += PointF(a.x + dx * t - dy * .05f * side, a.y + dy * t + dx * .05f * side)
+            }
+        }
+        return colour(proxy, turn, w, h, spots)
+    }
+
+    private fun colour(proxy: ImageProxy, turn: Int, w: Int, h: Int, spots: List<PointF>): DoubleArray? {
+        val yp = proxy.planes[0]; val up = proxy.planes[1]; val vp = proxy.planes[2]
+        var r = 0.0; var g = 0.0; var bl = 0.0; var n = 0
+        for (spot in spots) {
+            val x = spot.x; val y = spot.y
             val (px, py) = when (turn) {
                 90 -> y.toInt() to (w - 1 - x).toInt()
                 180 -> (w - 1 - x).toInt() to (h - 1 - y).toInt()

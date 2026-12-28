@@ -12,11 +12,12 @@ class Suspect {
   final String id;
   final bool ours, out;
   final Color shirt;
+  final Color? legs; // trousers, when they were photographed
 
   /// How far from where the phone points their own phone says they are: 0 right
   /// there, 1 at the edge of what is possible. Null: not known.
   final double? off;
-  const Suspect(this.id, this.shirt, {this.ours = false, this.out = false, this.off});
+  const Suspect(this.id, this.shirt, {this.ours = false, this.out = false, this.off, this.legs});
   bool get enemy => !ours && !out;
 }
 
@@ -42,22 +43,36 @@ class Who {
     return a == b || (plain(a) && plain(b) && (grey(a) || grey(b)));
   }
 
+  /// Two real colours that only a stronger or weaker light sets apart.
+  static bool _close(Color a, Color b) {
+    double sum(Color c) => c.r + c.g + c.b + .004;
+    double sq(double x, double y) => math.pow(x / sum(a) - y / sum(b), 2).toDouble();
+    return alike(a, b) || math.sqrt(sq(a.r, b.r) + sq(a.g, b.g) + sq(a.b, b.b)) * 600 < 30;
+  }
+
   static double _place(Suspect s) => (s.off ?? .5) * .3;
   static double _colour(List<double>? shirt, Suspect s) => (shirt == null ? .5 : (colourGap(shirt, s.shirt) / 250).clamp(0.0, 1.0)) * .7;
-  static double _misfit(List<double>? shirt, Suspect s) => _place(s) + _colour(shirt, s);
+  // the legs say half as much as the shirt: often in the shade, or hidden
+  static double _low(List<double>? legs, Suspect s) => legs == null || s.legs == null ? 0 : (colourGap(legs, s.legs!) / 250).clamp(0.0, 1.0) * .35;
+  static double _misfit(List<double>? shirt, List<double>? legs, Suspect s) => _place(s) + _colour(shirt, s) + _low(legs, s);
 
   /// How much better [a] fits than [b].
-  static double _better(List<double>? shirt, Suspect a, Suspect b) =>
-      _place(b) - _place(a) + (alike(a.shirt, b.shirt) ? 0 : _colour(shirt, b) - _colour(shirt, a));
+  static double _better(List<double>? shirt, List<double>? legs, Suspect a, Suspect b) =>
+      _place(b) -
+      _place(a) +
+      (_close(a.shirt, b.shirt) ? 0 : _colour(shirt, b) - _colour(shirt, a)) +
+      (legs == null || _close(a.legs!, b.legs!) ? 0 : _low(legs, b) - _low(legs, a));
 
   /// Who the person wearing [shirt] is. An enemy is named only when nobody of
   /// ours, and nobody already out, fits about as well.
-  static ({String? id, Sure sure}) of(List<double>? shirt, Iterable<Suspect> all) {
+  /// The [legs] count only when everybody's are known, or those who gave none would gain.
+  static ({String? id, Sure sure}) of(List<double>? shirt, Iterable<Suspect> all, {List<double>? legs}) {
     if (all.isEmpty) return (id: null, sure: Sure.nobody);
+    if (all.any((s) => s.legs == null)) legs = null;
     Suspect? foe, other;
     var foeFit = 9.0, otherFit = 9.0;
     for (final s in all) {
-      final m = _misfit(shirt, s);
+      final m = _misfit(shirt, legs, s);
       if (s.enemy && m < foeFit) {
         foe = s;
         foeFit = m;
@@ -66,7 +81,7 @@ class Who {
         otherFit = m;
       }
     }
-    if (foe != null && all.every((s) => s.enemy || _better(shirt, foe!, s) >= margin)) return (id: foe.id, sure: Sure.enemy);
+    if (foe != null && all.every((s) => s.enemy || _better(shirt, legs, foe!, s) >= margin)) return (id: foe.id, sure: Sure.enemy);
     if (other != null && (foe == null || otherFit + margin <= foeFit)) return (id: other.id, sure: other.ours ? Sure.ours : Sure.out);
     return (id: null, sure: Sure.unsure);
   }

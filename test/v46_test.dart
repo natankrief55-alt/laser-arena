@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -78,7 +79,7 @@ void main() {
   setUp(() {
     Lang.index.value = 0;
     Settings.saver = true;
-    Settings.shirt = null;
+    Settings.shirt = Settings.legs = null;
     final n = DateTime.now();
     SharedPreferences.setMockInitialValues({'name': 'נתן', 'color': 1, 'xp': 2600, 'giftShown': '${n.year}-${n.month}-${n.day}'});
   });
@@ -123,6 +124,7 @@ void main() {
   testWidgets('a photo is taken only after a yes, and a colour from the list replaces it', (t) async {
     phone(t);
     Settings.shirt = const Color(0xFF1E7F86);
+    Settings.legs = const Color(0xFF3B5378);
     (String, int)? put;
     await t.pumpWidget(app(SettingsScreen(name: 'A', color: 1, onProfile: (n, c) => put = (n, c))));
     await run(t, 500);
@@ -167,6 +169,37 @@ void main() {
     expect(who(light, dark, seen), (id: 'enemy', sure: Sure.enemy));
     expect(Who.clashes([(color: 1, team: 'A'), (color: 1, team: 'B')], teams: true, seen: [light, dark]), isEmpty);
     expect(Who.clashes([(color: 1, team: 'A'), (color: 1, team: 'B')], teams: true, seen: [dark, dark]), {1});
+  });
+
+  test('same shirts, other trousers: told apart, but only when everybody\'s are known', () {
+    const red = Color(0xFFC8282D), jeans = Color(0xFF3B5378), sand = Color(0xFFB9A27C);
+    List<double> rgb(Color c, double k) => [c.r * 255 * k, c.g * 255 * k, c.b * 255 * k];
+    for (final k in [.6, 1.0]) {
+      ({String? id, Sure sure}) who(Color seen, {Color? pal = sand}) => Who.of(rgb(red, k), [const Suspect('foe', red, legs: jeans), Suspect('pal', red, ours: true, legs: pal)], legs: rgb(seen, k));
+      expect(who(jeans).id, 'foe');
+      expect(who(sand).sure, isNot(Sure.enemy));
+      expect(who(jeans, pal: null).sure, Sure.unsure);
+    }
+  });
+
+  test('any clothes in any light: the wrong side is almost never hurt, and trousers help', () {
+    final rnd = math.Random(7);
+    Color any() => HSVColor.fromAHSV(1, rnd.nextDouble() * 360, rnd.nextDouble() * .9, .12 + rnd.nextDouble() * .8).toColor();
+    var wrong = [0, 0], right = [0, 0];
+    const n = 20000;
+    for (var i = 0; i < n; i++) {
+      final fs = any(), ps = i.isEven ? fs : any(), fl = any(), pl = any(), k = .5 + rnd.nextDouble() * .7, warm = rnd.nextDouble() * 24 - 12;
+      List<double> see(Color c) => [c.r * 255 * k + warm, c.g * 255 * k, c.b * 255 * k - warm].map((x) => (x + rnd.nextDouble() * 12 - 6).clamp(0.0, 255.0)).toList();
+      final all = [Suspect('foe', fs, legs: fl), Suspect('pal', ps, ours: true, legs: pl)];
+      for (final low in [0, 1]) {
+        if (Who.of(see(ps), all, legs: low == 0 ? null : see(pl)).sure == Sure.enemy) wrong[low]++;
+        if (Who.of(see(fs), all, legs: low == 0 ? null : see(fl)).sure == Sure.enemy) right[low]++;
+      }
+    }
+    // ignore: avoid_print
+    print('WRONG shirt ${wrong[0] * 100 / n}% with legs ${wrong[1] * 100 / n}%  RIGHT shirt ${right[0] * 100 / n}% with legs ${right[1] * 100 / n}%');
+    expect(right[1], greaterThan(right[0]));
+    expect(wrong[1] / n, lessThan(.02));
   });
 
   test('every rank has a picture for the plate', () {

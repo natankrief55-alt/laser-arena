@@ -56,8 +56,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final c = await ShirtPhoto.take(context);
     if (c == null || !mounted) return;
     setState(() {
-      Settings.shirt = c;
-      _color = ShirtPhoto.nearest(c);
+      Settings.shirt = c.shirt;
+      Settings.legs = c.legs;
+      _color = ShirtPhoto.nearest(c.shirt);
     });
     await Settings.save();
     _profile();
@@ -204,8 +205,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SizedBox(width: 210, child: SlantButton(label: t('shirt_scan'), color: kBlue, height: 40, fontSize: 17, onTap: _scan)),
           const SizedBox(width: 12),
           if (Settings.shirt != null) ...[
-            Container(width: 30, height: 30, decoration: BoxDecoration(color: Settings.shirt, shape: BoxShape.circle, border: Border.all(color: kMint, width: 3))),
-            const SizedBox(width: 8),
+            for (final c in [Settings.shirt, Settings.legs])
+              if (c != null) Container(width: 30, height: 30, margin: const EdgeInsetsDirectional.only(end: 8), decoration: BoxDecoration(color: c, shape: BoxShape.circle, border: Border.all(color: kMint, width: 3))),
             Expanded(child: Text(t('shirt_mine'), style: rubik(12, color: kMint, w: FontWeight.w400))),
           ],
         ]),

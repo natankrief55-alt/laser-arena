@@ -12,13 +12,17 @@ import 'ui.dart';
 import 'weapons.dart';
 import 'who.dart';
 
-/// The real colour of the shirt, taken from a picture of it. The picture stays
-/// on the phone and is deleted at once; only the colour goes on.
+/// What the player wears, as the others' cameras see it.
+typedef Clothes = ({Color shirt, Color? legs});
+
+/// The real colours of the shirt and the trousers, taken from pictures of them,
+/// by the back or the selfie camera. The pictures stay on the phone and are
+/// deleted at once; only the colours go on.
 class ShirtPhoto extends StatefulWidget {
   const ShirtPhoto({super.key});
 
   /// Asks first, the first time. Null: nothing was chosen.
-  static Future<Color?> take(BuildContext context) async {
+  static Future<Clothes?> take(BuildContext context) async {
     final p = await SharedPreferences.getInstance();
     if (!context.mounted) return null;
     if (p.getBool('shirtPhotoOk') != true) {
@@ -39,7 +43,7 @@ class ShirtPhoto extends StatefulWidget {
       await p.setBool('shirtPhotoOk', true);
       if (!context.mounted) return null;
     }
-    return Navigator.of(context).push<Color>(MaterialPageRoute(builder: (_) => const ShirtPhoto()));
+    return Navigator.of(context).push<Clothes>(MaterialPageRoute(builder: (_) => const ShirtPhoto()));
   }
 
   /// The middle value of each channel over the centre of an RGBA picture, so a
@@ -82,7 +86,8 @@ class ShirtPhoto extends StatefulWidget {
 
 class _ShirtPhotoState extends State<ShirtPhoto> {
   CameraController? _cam;
-  bool _busy = false, _failed = false;
+  bool _busy = false, _failed = false, _selfie = false, _canTurn = false;
+  Color? _shirt; // saved: now the trousers
   ({Color color, bool mixed})? _got;
 
   @override
@@ -91,10 +96,23 @@ class _ShirtPhotoState extends State<ShirtPhoto> {
     _open();
   }
 
+  Future<void> _turn() async {
+    if (_busy || _cam == null) return;
+    final old = _cam;
+    setState(() {
+      _cam = null;
+      _selfie = !_selfie;
+    });
+    await old?.dispose();
+    if (mounted) await _open();
+  }
+
   Future<void> _open() async {
     try {
       final cams = await availableCameras();
-      final back = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
+      _canTurn = {for (final c in cams) c.lensDirection}.containsAll([CameraLensDirection.back, CameraLensDirection.front]);
+      final want = _selfie ? CameraLensDirection.front : CameraLensDirection.back;
+      final back = cams.firstWhere((c) => c.lensDirection == want, orElse: () => cams.first);
       final c = CameraController(back, ResolutionPreset.medium, enableAudio: false);
       try {
         await c.initialize();
@@ -140,14 +158,25 @@ class _ShirtPhotoState extends State<ShirtPhoto> {
     }
   }
 
+  void _skip() => Navigator.of(context).pop((shirt: _shirt!, legs: null));
+
+  void _keep() {
+    final c = _got!.color, s = _shirt;
+    if (s != null) return Navigator.of(context).pop((shirt: s, legs: c));
+    setState(() {
+      _shirt = c;
+      _got = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final low = _shirt != null;
     final cam = _cam, got = _got;
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(fit: StackFit.expand, children: [
-        if (cam != null && got == null)
-          FittedBox(fit: BoxFit.cover, child: SizedBox(width: cam.value.previewSize?.width ?? 16, height: cam.value.previewSize?.height ?? 9, child: CameraPreview(cam))),
+        if (cam != null && got == null) FittedBox(fit: BoxFit.cover, child: SizedBox(width: cam.value.previewSize?.width ?? 16, height: cam.value.previewSize?.height ?? 9, child: CameraPreview(cam))),
         if (got == null && !_failed)
           Center(
             child: FractionallySizedBox(
@@ -164,10 +193,11 @@ class _ShirtPhotoState extends State<ShirtPhoto> {
                 BarIcon(icon: Icons.close, color: Colors.white, onTap: () => Navigator.of(context).pop()),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(_failed ? t('shirt_fail') : t(got == null ? 'shirt_aim' : 'shirt_got'),
+                  child: Text(_failed ? t('shirt_fail') : t(low ? (got == null ? 'legs_aim' : 'legs_got') : (got == null ? 'shirt_aim' : 'shirt_got')),
                       textAlign: TextAlign.center, style: rubik(16).copyWith(shadows: const [Shadow(blurRadius: 6, color: Colors.black)])),
                 ),
-                const SizedBox(width: 44),
+                const SizedBox(width: 12),
+                if (got == null && !_failed && _canTurn) BarIcon(icon: Icons.cameraswitch, color: Colors.white, onTap: _turn) else const SizedBox(width: 32),
               ]),
               const Spacer(),
               if (got != null) ...[
@@ -179,21 +209,26 @@ class _ShirtPhotoState extends State<ShirtPhoto> {
                 Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   SizedBox(width: 200, child: SlantButton(label: t('shirt_again'), color: kBlue, height: 48, fontSize: 20, onTap: () => setState(() => _got = null))),
                   const SizedBox(width: 14),
-                  SizedBox(width: 200, child: SlantButton(label: t('save'), color: kGo, height: 48, fontSize: 20, onTap: () => Navigator.of(context).pop(got.color))),
+                  SizedBox(width: 200, child: SlantButton(label: t('save'), color: kGo, height: 48, fontSize: 20, onTap: _keep)),
                 ]),
-              ] else if (!_failed)
-                Tap(
-                  onTap: _shoot,
-                  child: Container(
-                    width: 66,
-                    height: 66,
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
-                    child: _busy || cam == null
-                        ? const CircularProgressIndicator(strokeWidth: 3, color: Colors.white)
-                        : const DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white)),
+              ] else if (_failed && low)
+                SizedBox(width: 200, child: SlantButton(label: t('save'), color: kGo, height: 48, fontSize: 20, onTap: _skip))
+              else if (!_failed)
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const SizedBox(width: 170),
+                  Tap(
+                    onTap: _shoot,
+                    child: Container(
+                      width: 66,
+                      height: 66,
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 4)),
+                      child: _busy || cam == null ? const CircularProgressIndicator(strokeWidth: 3, color: Colors.white) : const DecoratedBox(decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white)),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 20),
+                  SizedBox(width: 150, child: low ? SlantButton(label: t('legs_skip'), color: kBlue, height: 44, fontSize: 18, onTap: _skip) : null),
+                ]),
             ]),
           ),
         ),

@@ -1014,6 +1014,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         final t = Target.fromPose(pose, upright);
         if (t != null) {
           if (_s != null && t.torso != null) t.shirt = _sampleColor(img, t.torso!, rot);
+          if (_s != null && t.thigh != null) t.legs = _sampleColor(img, t.thigh!, rot);
           targets.add(t);
         }
       }
@@ -1099,9 +1100,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         if (diff > cone) continue; // cannot be there
         off = diff / cone;
       }
-      all.add(Suspect(p.id, p.shirt, ours: ours, out: !ours && !p.alive, off: off));
+      all.add(Suspect(p.id, p.shirt, ours: ours, out: !ours && !p.alive, off: off, legs: p.legs));
     }
-    return Who.of(t.shirt, all);
+    return Who.of(t.shirt, all, legs: t.legs);
   }
 
   /// The enemy to hurt, or why nobody is.

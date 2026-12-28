@@ -52,11 +52,12 @@ class Target {
 
   /// Shoulder width in picture pixels, measured or worked out from the legs.
   final double shoulders;
-  List<double>? shirt; // average torso RGB, filled from the camera frame
+  List<double>? shirt, legs; // average RGB of torso and thighs, filled from the camera frame
+  final Rect? thigh; // where the trousers are, when they are in view
 
   /// How fast he moves across the picture by himself, in pixels a second.
   Offset speed = Offset.zero;
-  Target({required this.body, this.torso, this.headC, required this.headR, required this.torsoPoly, required this.limbs, required this.shoulders});
+  Target({required this.body, this.torso, this.thigh, this.headC, required this.headR, required this.torsoPoly, required this.limbs, required this.shoulders});
 
   bool get legsOnly => headC == null && torsoPoly.isEmpty;
 
@@ -223,6 +224,11 @@ class Target {
         for (final l in limbs) ...[l.a, l.b],
       ]),
       torso: poly.isEmpty ? null : box(poly),
+      thigh: lh != null && lk != null
+          ? Rect.fromCircle(center: Offset.lerp(lh, lk, .4)!, radius: w * .14)
+          : rh != null && rk != null
+              ? Rect.fromCircle(center: Offset.lerp(rh, rk, .4)!, radius: w * .14)
+              : null,
       headC: headC,
       headR: headR,
       torsoPoly: poly,
@@ -265,8 +271,9 @@ class TargetTrack {
           final fresh = n.legsOnly == was.legsOnly && step.distance < n.shoulders * 14 ? step : Offset.zero;
           n.speed = was.speed * .5 + fresh * .5;
         }
-        final a = was?.shirt, b = n.shirt;
-        if (a != null) n.shirt = b == null ? a : [for (var i = 0; i < 3; i++) a[i] * .7 + b[i] * .3];
+        List<double>? keep(List<double>? a, List<double>? b) => a == null ? b : b == null ? a : [for (var i = 0; i < 3; i++) a[i] * .7 + b[i] * .3];
+        n.shirt = keep(was?.shirt, n.shirt);
+        n.legs = keep(was?.legs, n.legs);
       }
     }
     _now = t;
