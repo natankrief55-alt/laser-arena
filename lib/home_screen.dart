@@ -17,6 +17,7 @@ import 'loadout_screen.dart';
 import 'match.dart';
 import 'operations.dart';
 import 'operations_screen.dart';
+import 'player_plate.dart';
 import 'progress.dart';
 import 'remote_config.dart';
 import 'reveal.dart';
@@ -404,7 +405,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (var i = 0; i < shirtColors.length; i++)
                     Tap(
-                      onTap: () => set(() => _color = i),
+                      onTap: () => set(() {
+                        _color = i;
+                        Settings.shirt = null;
+                      }),
                       child: Container(
                         width: 34,
                         height: 34,
@@ -503,12 +507,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onTap: _back,
           )
         else
-          Container(
-            width: 32,
-            height: 30,
-            alignment: Alignment.center,
-            child: CustomPaint(size: const Size(26, 26), painter: _LogoPainter()),
-          ),
+          Directionality(textDirection: Lang.direction, child: TodayChip(onTap: () => _season(missions: true))),
         const Spacer(),
         for (var i = 0; i < tabs.length; i++)
           Tap(
@@ -607,32 +606,9 @@ class _HomeScreenState extends State<HomeScreen> {
         // player card
         Positioned(
           right: 0,
-          top: 6,
-          child: SlideIn(from: const Offset(60, 0), child: Tap(
-            onTap: _card,
-            child: Column(children: [
-              Container(
-                width: 92,
-                height: 92,
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(shape: BoxShape.circle, gradient: SweepGradient(colors: [shirtColors[_color].color, kMint, shirtColors[_color].color])),
-                child: Container(
-                  decoration: const BoxDecoration(shape: BoxShape.circle, color: kNavyDark),
-                  alignment: Alignment.center,
-                  child: Text(_name.isEmpty ? '?' : _name.characters.first.toUpperCase(), style: title(48, color: shirtColors[_color].color)),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                ValueListenableBuilder(valueListenable: Progress.xp, builder: (_, x, __) => RankBadge(x, size: 27)),
-                const SizedBox(width: 3),
-                Text(_name.isEmpty ? t('operator') : _name, style: title(22)),
-                const SizedBox(width: 4),
-                StreakTag(Honour.streak),
-              ]),
-              Text(t('shirt', [shirtColors[_color].name]), style: rubik(11, color: kMint, w: FontWeight.w400)),
-            ]),
-          )),
+          top: 4,
+          width: 230,
+          child: SlideIn(from: const Offset(60, 0), child: PlayerPlate(name: _name.isEmpty ? t('operator') : _name, onTap: _card)),
         ),
         Positioned(
           left: 0,
@@ -898,7 +874,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // ------------------------------------------------------------------ store
 
   Weapon? _trial;
-  StoreSection _shelf = StoreSection.deals;
+  StoreSection _shelf = StoreSection.coins;
 
   Widget _store() => StoreTab(
         key: ValueKey(_shelf),
@@ -911,9 +887,9 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       );
 
-  void _season() => Navigator.of(context)
+  void _season({bool missions = false}) => Navigator.of(context)
       .push(MaterialPageRoute(
-          builder: (_) => SeasonScreen(onCoins: () {
+          builder: (_) => SeasonScreen(missions: missions, onCoins: () {
                 setState(() => _shelf = StoreSection.coins);
                 _go(3);
               })))
@@ -964,33 +940,6 @@ class CardLabel extends StatelessWidget {
           ]),
         ),
       );
-}
-
-class _LogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final p = Path()
-      ..moveTo(w / 2, 0)
-      ..lineTo(w, h * 0.25)
-      ..lineTo(w, h * 0.75)
-      ..lineTo(w / 2, h)
-      ..lineTo(0, h * 0.75)
-      ..lineTo(0, h * 0.25)
-      ..close();
-    canvas.drawPath(p, Paint()..color = const Color(0xCC2A313A));
-    final st = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.2
-      ..style = PaintingStyle.stroke;
-    for (var i = 0; i < 3; i++) {
-      final y = h * (0.35 + i * 0.15);
-      canvas.drawLine(Offset(w * 0.25, y), Offset(w * 0.75, y), st);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 // ---------------------------------------------------------------- standings

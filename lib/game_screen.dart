@@ -1099,7 +1099,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver, Si
         if (diff > cone) continue; // cannot be there
         off = diff / cone;
       }
-      all.add(Suspect(p.id, shirtColors[p.color].color, ours: ours, out: !ours && !p.alive, off: off));
+      all.add(Suspect(p.id, p.shirt, ours: ours, out: !ours && !p.alive, off: off));
     }
     return Who.of(t.shirt, all);
   }

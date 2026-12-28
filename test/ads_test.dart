@@ -252,7 +252,7 @@ void main() {
       'victory': () => Scaffold(body: victory()),
       'season': () => const SeasonScreen(),
       'ops': () => OperationsScreen(play: (_) async => null),
-      'store': () => Scaffold(backgroundColor: const Color(0xFF12171D), body: Padding(padding: const EdgeInsets.fromLTRB(20, 60, 20, 14), child: StoreTab(onSpin: () {}, onTry: (_) {}))),
+      'store': () => Scaffold(backgroundColor: const Color(0xFF12171D), body: Padding(padding: const EdgeInsets.fromLTRB(20, 60, 20, 14), child: StoreTab(start: StoreSection.deals, onSpin: () {}, onTry: (_) {}))),
     };
     for (final (s, d) in const [(Size(1600, 720), 2.0), (Size(2340, 1080), 2.8)]) {
       phone(t, s, d);

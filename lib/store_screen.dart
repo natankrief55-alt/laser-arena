@@ -21,7 +21,7 @@ import 'ui.dart';
 import 'wallet.dart';
 import 'weapons.dart';
 
-enum StoreSection { deals, gear, guns, style, coins }
+enum StoreSection { coins, deals, gear, guns, style }
 
 /// The store: sections on the side, big pictures, one price per button.
 class StoreTab extends StatefulWidget {
@@ -29,7 +29,7 @@ class StoreTab extends StatefulWidget {
   final ValueChanged<Weapon> onTry;
   final StoreSection start;
   final VoidCallback? onSeason;
-  const StoreTab({super.key, required this.onSpin, required this.onTry, this.start = StoreSection.deals, this.onSeason});
+  const StoreTab({super.key, required this.onSpin, required this.onTry, this.start = StoreSection.coins, this.onSeason});
 
   @override
   State<StoreTab> createState() => _StoreTabState();

@@ -24,6 +24,9 @@ class Settings {
   static bool saver = false; // fewer moving things and frames
   static bool turned = true; // already knows that the gun can be turned
   static int laser = 0;
+  static Color? shirt; // the shirt's real colour, from a photo; null: only the one picked from the list
+
+  static int? get shirtRgb => shirt == null ? null : shirt!.toARGB32() & 0xFFFFFF;
 
   static void resetControls() {
     lefty = false;
@@ -69,6 +72,8 @@ class Settings {
     turned = p.getBool('turned') ?? false;
     frame = p.getString('frame') ?? '';
     win = p.getString('win') ?? '';
+    final s = p.getInt('shirtRgb');
+    shirt = s == null ? null : Color(0xFF000000 | s);
     // the sounds were mixed anew: levels chosen for the old mix no longer fit
     if (p.getInt('mix') != 2) {
       volume = 1;
@@ -99,6 +104,7 @@ class Settings {
     await p.setBool('share', share);
     await p.setString('frame', frame);
     await p.setString('win', win);
+    shirt == null ? await p.remove('shirtRgb') : await p.setInt('shirtRgb', shirtRgb!);
   }
 }
 

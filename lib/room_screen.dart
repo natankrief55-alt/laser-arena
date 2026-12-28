@@ -74,7 +74,7 @@ class _RoomScreenState extends State<RoomScreen> {
     final canStart = ids.length >= 2 && !s.waiting;
     final w = weapons[s.weaponIndex.clamp(0, weapons.length - 1)];
     final pad = MediaQuery.of(context).padding;
-    final clash = Who.clashes([for (final p in s.players.values) if (p.online) (color: p.color, team: p.team)], teams: s.teams);
+    final clash = Who.clashes([for (final p in s.players.values) if (p.online) (color: p.color, team: p.team)], teams: s.teams, seen: [for (final p in s.players.values) if (p.online) p.shirt]);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -230,7 +230,7 @@ class _RoomScreenState extends State<RoomScreen> {
             ]),
             Text(p.name.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis, style: title(17)),
             Row(children: [
-              Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: shirtColors[p.color].color, border: Border.all(color: Colors.white70))),
+              Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: p.shirt, border: Border.all(color: Colors.white70))),
               const SizedBox(width: 4),
               Text(shirtColors[p.color].name, style: rubik(10, color: Colors.white70, w: FontWeight.w400)),
               if (isMe) const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Icon(Icons.sync, size: 12, color: Colors.white70)),

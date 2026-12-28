@@ -11,6 +11,7 @@ import 'insights.dart';
 import 'language_screen.dart';
 import 'remote_config.dart';
 import 'season_screen.dart';
+import 'shirt_photo.dart';
 import 'weapons.dart';
 import 'settings.dart';
 import 'sfx.dart';
@@ -49,6 +50,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _name.dispose();
     _report.dispose();
     super.dispose();
+  }
+
+  Future<void> _scan() async {
+    final c = await ShirtPhoto.take(context);
+    if (c == null || !mounted) return;
+    setState(() {
+      Settings.shirt = c;
+      _color = ShirtPhoto.nearest(c);
+    });
+    await Settings.save();
+    _profile();
   }
 
   void _profile() {
@@ -176,6 +188,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Tap(
               onTap: () {
                 setState(() => _color = i);
+                Settings.shirt = null;
+                Settings.save();
                 _profile();
               },
               child: Container(
@@ -184,6 +198,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 decoration: BoxDecoration(color: shirtColors[i].color, shape: BoxShape.circle, border: Border.all(color: i == _color ? kMint : Colors.white24, width: i == _color ? 3 : 1)),
               ),
             ),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          SizedBox(width: 210, child: SlantButton(label: t('shirt_scan'), color: kBlue, height: 40, fontSize: 17, onTap: _scan)),
+          const SizedBox(width: 12),
+          if (Settings.shirt != null) ...[
+            Container(width: 30, height: 30, decoration: BoxDecoration(color: Settings.shirt, shape: BoxShape.circle, border: Border.all(color: kMint, width: 3))),
+            const SizedBox(width: 8),
+            Expanded(child: Text(t('shirt_mine'), style: rubik(12, color: kMint, w: FontWeight.w400))),
+          ],
         ]),
         const SizedBox(height: 14),
         _head('laser_color'),

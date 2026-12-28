@@ -72,12 +72,14 @@ class Who {
   }
 
   /// Rivals who chose the same shirt colour cannot be told apart by it.
-  static Set<int> clashes(Iterable<({int color, String team})> players, {required bool teams}) {
+  /// [seen]: their real colours, in the same order, when known.
+  static Set<int> clashes(Iterable<({int color, String team})> players, {required bool teams, List<Color>? seen}) {
     final l = players.toList(), out = <int>{};
     for (var i = 0; i < l.length; i++) {
       for (var j = i + 1; j < l.length; j++) {
         if (teams && l[i].team == l[j].team) continue;
-        if (alike(shirtColors[l[i].color].color, shirtColors[l[j].color].color)) out.addAll([l[i].color, l[j].color]);
+        final a = seen?[i] ?? shirtColors[l[i].color].color, b = seen?[j] ?? shirtColors[l[j].color].color;
+        if (alike(a, b) || (seen != null && colourGap([a.r * 255, a.g * 255, a.b * 255], b) < 22)) out.addAll([l[i].color, l[j].color]);
       }
     }
     return out;
