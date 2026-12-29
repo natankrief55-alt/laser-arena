@@ -151,6 +151,7 @@ tr:hover td{background:#ffffff05}
           <div><label>הנחה בחבילת 10 (%)</label><input type="number" id="g-off10"></div></div></div>
       <div class="grid2" style="margin-top:14px">
         <div class="card"><h2>נשקי חתימה (מטבעות)</h2><div class="row">
+          <div><label>Frost (M4 קרח)</label><input type="number" id="n-frost"></div>
           <div><label>Phoenix (רובה)</label><input type="number" id="n-phoenix"></div>
           <div><label>Storm (צלף)</label><input type="number" id="n-storm"></div>
           <div><label>Void (אקדח)</label><input type="number" id="n-void"></div>
@@ -362,7 +363,7 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
 const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
 const GEAR = { smoke: 'רימון עשן', frag: 'רימון רסס', flash: 'רימון הלם', emp: 'פולס EMP', shield: 'לוח מגן', medkit: 'ערכת עזרה', drone: 'רחפן תקיפה', radar: 'סורק אויבים' };
 const POWER = { shield: 'סופג (% מהחיים)', medkit: 'מחזירה (% מהחיים)', drone: 'נזק לירייה (% מהחיים)' };
-const LASERS = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול', 'ליים (עונה)', 'ורוד (עונה)'], GUNS = { phoenix: 'Phoenix', storm: 'Storm', void: 'Void', venom: 'Venom' };
+const LASERS = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול', 'ליים (עונה)', 'ורוד (עונה)'], GUNS = { frost: 'Frost', phoenix: 'Phoenix', storm: 'Storm', void: 'Void', venom: 'Venom' };
 const PRIZES = { '': 'ללא', coins: 'מטבעות', ...Object.fromEntries(Object.entries(GEAR).map(([k, v]) => ['gear:' + k, v])), ...Object.fromEntries(LASERS.slice(1).map((n, i) => ['laser:' + (i + 1), 'לייזר ' + n])),
   ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['gun:' + k, 'נשק ' + v])), ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['up:' + k, 'שדרוג ' + v])), 'frame:acid': 'מסגרת חומצה', 'frame:gold': 'מסגרת זהב', 'win:venom': 'ניצחון רעיל' };
 const rowOf = (s) => Object.fromEntries(s.split(';').map((e) => ['l' + e.split(' ')[0], e.split(' ')[1]]));
@@ -373,7 +374,7 @@ const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
   rewards: { kill: 10, hit: 2, win: 60, play: 15, xpKill: 40, xpHit: 4, xpWin: 150, xpPlay: 60 },
   gear: { perLife: 4, off5: .1, off10: .2, smoke: { price: 30, secs: 7 }, frag: { price: 25 }, flash: { price: 30, secs: 3.5 }, emp: { price: 40, secs: 5 }, shield: { price: 35, power: .3 }, medkit: { price: 25, power: .4 }, drone: { price: 60, secs: 14, power: .03 }, radar: { price: 25, secs: 8 } },
-  guns: { phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500 },
+  guns: { frost: 2400, phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500 },
   economy: { weekly: 250, season: 1700, seasonId: 1, dealOff: .35, starterPrice: 90 },
   seasons: { active: 1, on: true },
   operations: { on: true, first: 2, star: 1, boss: 12, again: 1 },
@@ -645,8 +646,8 @@ function playerRows(map) {
       <td style="white-space:nowrap"><button class="ghost" data-g="${id}">מתנת מטבעות</button> <button class="${banned ? 'ok' : 'danger'}" data-b="${id}" data-v="${banned ? 0 : 1}">${banned ? 'ביטול השעיה' : 'השעיה'}</button></td></tr>`;
     }).join('') || '<tr><td colspan="7" class="muted">אין תוצאות</td></tr>';
     $('ptab').querySelectorAll('[data-g]').forEach((b) => b.onclick = async () => {
-      const n = +prompt('כמה מטבעות לתת? (יתקבלו בכניסה הבאה לאפליקציה)', '100'); if (!n) return;
-      await db.ref('grants/' + b.dataset.g).transaction((v) => (v || 0) + n); toast('נשלח ✓');
+      const n = +prompt('כמה מטבעות לתת? (מגרסה 55 מגיע מיד, בגרסאות קודמות רק אחרי סגירה מלאה ופתיחה)', '100'); if (!n) return;
+      try { await db.ref('grants/' + b.dataset.g).set(firebase.database.ServerValue.increment(n)); toast('נשלח ✓'); } catch (e) { toast('לא נשלח: ' + (e.code || e.message)); }
     });
     $('ptab').querySelectorAll('[data-b]').forEach((b) => b.onclick = async () => {
       if (b.dataset.v === '1') { if (!confirm('להשעות את השחקן ממשחקים מקוונים?')) return; await db.ref('banned/' + b.dataset.b).set(true); }
