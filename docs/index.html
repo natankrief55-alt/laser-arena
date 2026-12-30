@@ -167,6 +167,16 @@ tr:hover td{background:#ffffff05}
           <div><label>הנחת מבצע השבוע (%)</label><input type="number" id="e-dealOff"></div>
           <div><label>מחיר חבילת פתיחה</label><input type="number" id="e-starterPrice"></div></div>
           <p class="note" id="e-note" style="margin-top:12px"></p></div>
+        <div class="card"><h2>נשקי פרימיום (מטבעות)</h2><div class="row">
+          <div><label>Imperial (M4 זהב)</label><input type="number" id="n-imperial"></div>
+          <div><label>Dragon (AK אש)</label><input type="number" id="n-dragon"></div>
+          <div><label>Pharaoh (אקדח זהב)</label><input type="number" id="n-pharaoh"></div></div><div class="row">
+          <div><label>כדורים ב-Imperial (רגיל: 30)</label><input type="number" id="n-mag_imperial"></div>
+          <div><label>כדורים ב-Dragon (רגיל: 30)</label><input type="number" id="n-mag_dragon"></div>
+          <div><label>כדורים ב-Pharaoh (רגיל: 7)</label><input type="number" id="n-mag_pharaoh"></div></div>
+          <p class="muted">מחסנית גדולה היא יתרון אמיתי בקרב. אם שחקנים מתלוננים, אפשר להקטין אותה כאן בלי גרסה חדשה.</p></div>
+        <div class="card"><h2>מסגרות וחגיגות ניצחון (מטבעות)</h2><div class="row" id="look-row"></div></div>
+        <div class="card" style="grid-column:1/-1"><h2>הנשקים הרגילים (מטבעות)</h2><div class="row" id="base-row"></div></div>
       </div>
     </section>
 
@@ -363,18 +373,23 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
 const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
 const GEAR = { smoke: 'רימון עשן', frag: 'רימון רסס', flash: 'רימון הלם', emp: 'פולס EMP', shield: 'לוח מגן', medkit: 'ערכת עזרה', drone: 'רחפן תקיפה', radar: 'סורק אויבים' };
 const POWER = { shield: 'סופג (% מהחיים)', medkit: 'מחזירה (% מהחיים)', drone: 'נזק לירייה (% מהחיים)' };
-const LASERS = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול', 'ליים (עונה)', 'ורוד (עונה)'], GUNS = { frost: 'Frost', phoenix: 'Phoenix', storm: 'Storm', void: 'Void', venom: 'Venom' };
+const LASERS = ['אדום', 'ירוק', 'תכלת', 'צהוב', 'סגול', 'ליים (עונה)', 'ורוד (עונה)', 'כתום', 'לבן'], GUNS = { frost: 'Frost', phoenix: 'Phoenix', storm: 'Storm', void: 'Void', venom: 'Venom', imperial: 'Imperial', dragon: 'Dragon', pharaoh: 'Pharaoh' };
 const PRIZES = { '': 'ללא', coins: 'מטבעות', ...Object.fromEntries(Object.entries(GEAR).map(([k, v]) => ['gear:' + k, v])), ...Object.fromEntries(LASERS.slice(1).map((n, i) => ['laser:' + (i + 1), 'לייזר ' + n])),
-  ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['gun:' + k, 'נשק ' + v])), ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['up:' + k, 'שדרוג ' + v])), 'frame:acid': 'מסגרת חומצה', 'frame:gold': 'מסגרת זהב', 'win:venom': 'ניצחון רעיל' };
+  ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['gun:' + k, 'נשק ' + v])), ...Object.fromEntries(Object.entries(GUNS).map(([k, v]) => ['up:' + k, 'שדרוג ' + v])), 'frame:acid': 'מסגרת חומצה', 'frame:gold': 'מסגרת זהב', 'win:venom': 'ניצחון רעיל', 'frame:ice': 'מסגרת קרח', 'frame:fire': 'מסגרת אש', 'frame:royal': 'מסגרת מלכותית', 'win:gold': 'ניצחון זהב', 'win:storm': 'ניצחון ברקים', 'win:fire': 'ניצחון אש' };
 const rowOf = (s) => Object.fromEntries(s.split(';').map((e) => ['l' + e.split(' ')[0], e.split(' ')[1]]));
 const FREE = '1 gear:smoke:1;3 coins:10;5 gear:frag:1;8 coins:15;10 gear:medkit:1;13 coins:15;15 gear:flash:1;18 coins:15;20 gear:shield:1;23 coins:20;25 gear:radar:1;28 coins:20;30 gear:emp:1;33 coins:20;35 gear:smoke:2;38 coins:25;40 gear:drone:1;43 coins:25;45 gear:medkit:2;48 coins:35;50 laser:6', PREMIUM = '1 laser:5;2 gear:smoke:2;3 coins:20;4 gear:medkit:2;5 frame:acid;6 gear:frag:3;7 coins:20;8 gear:flash:2;9 gear:radar:2;10 gear:drone:1;11 coins:20;12 gear:shield:2;13 gear:emp:2;14 gear:smoke:3;15 gun:venom;16 coins:20;17 gear:frag:3;18 gear:medkit:2;19 gear:flash:2;20 up:venom;21 coins:20;22 gear:radar:2;23 gear:drone:1;24 gear:smoke:3;25 win:venom;26 coins:20;27 gear:shield:2;28 gear:emp:2;29 gear:frag:3;30 up:venom;31 coins:20;32 gear:medkit:3;33 gear:flash:3;34 gear:radar:3;35 gear:drone:2;36 coins:30;37 gear:smoke:3;38 gear:shield:2;39 gear:emp:2;40 up:venom;41 coins:30;42 gear:frag:5;43 gear:medkit:3;44 gear:drone:2;45 up:venom;46 coins:50;47 gear:shield:3;48 gear:emp:3;49 coins:100;50 frame:gold';
 const SEASON = { name: 'VENOM', price: 1200, base: 350, step: 14, loginXp: 100, dailyXp: 150, weeklyXp: 600, dailyCoins: 4, weeklyCoins: 15, soloCap: 500, dayCap: 4000 };
+const BASE = { m1911: ['C-45', 300], revolver: ['R-08', 450], shotgun: ['R-870', 500], smg: ['MK-9', 600], deagle: ['D-50', 650], drake: ['DB-12', 650], rifle: ['M4', 700], p90: ['P-90', 700], m16: ['MX-16', 750], ak: ['AK', 800], sniper: ['AWR', 900], kar: ['K-98', 950], ak12: ['AK-12', 1000], dmr: ['M-14', 1100], lmg: ['LM-68', 1300] };
+const LOOKS = { frame_ice: ['מסגרת קרח', 600], frame_fire: ['מסגרת אש', 800], frame_royal: ['מסגרת מלכותית', 1500], win_gold: ['ניצחון זהב', 700], win_storm: ['ניצחון ברקים', 900], win_fire: ['ניצחון אש', 1100] };
+$('base-row').innerHTML = Object.entries(BASE).map(([k, v]) => '<div><label>' + v[0] + '</label><input type="number" id="n-base_' + k + '"></div>').join('');
+$('look-row').innerHTML = Object.entries(LOOKS).map(([k, v]) => '<div><label>' + v[0] + '</label><input type="number" id="l-' + k + '"></div>').join('');
 let config = {};
 const DEF = {
   store: { packs: [{ coins: 100, price: 1.9, bonus: 0 }, { coins: 550, price: 8.9, bonus: 0 }, { coins: 1200, price: 17.9, bonus: 10 }, { coins: 7000, price: 89.9, bonus: 25 }, { coins: 15000, price: 169.9, bonus: 40 }], grenadesPrice: 450, laserPrice: 200, welcomeCoins: 300, spinsPerDay: 2, saleDiscount: 0 },
   rewards: { kill: 10, hit: 2, win: 60, play: 15, xpKill: 40, xpHit: 4, xpWin: 150, xpPlay: 60 },
   gear: { perLife: 4, off5: .1, off10: .2, smoke: { price: 30, secs: 7 }, frag: { price: 25 }, flash: { price: 30, secs: 3.5 }, emp: { price: 40, secs: 5 }, shield: { price: 35, power: .3 }, medkit: { price: 25, power: .4 }, drone: { price: 60, secs: 14, power: .03 }, radar: { price: 25, secs: 8 } },
-  guns: { frost: 2400, phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500 },
+  guns: { frost: 2400, phoenix: 1800, storm: 2000, void: 1400, venom: 0, up2: 150, up3: 250, up4: 350, up5: 500, imperial: 6500, dragon: 5500, pharaoh: 4500, mag_imperial: 60, mag_dragon: 50, mag_pharaoh: 10, ...Object.fromEntries(Object.entries(BASE).map(([k, v]) => ['base_' + k, v[1]])) },
+  looks: Object.fromEntries(Object.entries(LOOKS).map(([k, v]) => [k, v[1]])),
   economy: { weekly: 250, season: 1700, seasonId: 1, dealOff: .35, starterPrice: 90 },
   seasons: { active: 1, on: true },
   operations: { on: true, first: 2, star: 1, boss: 12, again: 1 },
@@ -404,6 +419,7 @@ function fillForms() {
   $('g-table').innerHTML = '<tr><th>פריט</th><th>מחיר (מטבעות)</th><th>שניות</th><th>עוצמה</th></tr>' + Object.keys(GEAR).map((g) => '<tr><td>' + GEAR[g] + '</td>' + ['price', 'secs', 'power'].map((k) => k in DEF.gear[g] ? '<td><input type="number" step="any" id="g-' + g + '-' + k + '" value="' + (k === 'power' ? Math.round(config.gear[g][k] * 1000) / 10 : config.gear[g][k]) + '">' + (k === 'power' ? '<small class="muted">' + POWER[g] + '</small>' : '') + '</td>' : '<td class="muted">' + (g === 'frag' && k === 'power' ? 'בעמוד קרב' : '—') + '</td>').join('') + '</tr>').join('');
   $('g-perLife').value = config.gear.perLife; for (const k of ['off5', 'off10']) $('g-' + k).value = Math.round(config.gear[k] * 100);
   for (const k in DEF.guns) $('n-' + k).value = config.guns[k];
+  for (const k in DEF.looks) $('l-' + k).value = config.looks[k];
   for (const k in DEF.economy) $('e-' + k).value = k === 'dealOff' ? Math.round(config.economy[k] * 100) : config.economy[k];
   econNote();
   fillSeason();
@@ -513,9 +529,9 @@ function econNote() {
 }
 document.querySelectorAll('#p-gear input').forEach((i) => i.addEventListener('input', econNote));
 $('save-gear').onclick = async () => {
-  const g = readGear(), n = Object.fromEntries(Object.keys(DEF.guns).map((k) => [k, num('n-' + k)])), e = Object.fromEntries(Object.keys(DEF.economy).map((k) => [k, k === 'dealOff' ? num('e-dealOff') / 100 : num('e-' + k)]));
-  if (Object.keys(GEAR).some((x) => !(g[x].price > 0)) || Object.entries(n).some(([k, v]) => k !== 'venom' && !(v > 0)) || !(e.starterPrice > 0)) return toast('כל המחירים חייבים להיות גדולים מאפס', true);
-  await save('gear', g); await save('guns', n); await save('economy', e);
+  const g = readGear(), n = Object.fromEntries(Object.keys(DEF.guns).map((k) => [k, num('n-' + k)])), l = Object.fromEntries(Object.keys(DEF.looks).map((k) => [k, num('l-' + k)])), e = Object.fromEntries(Object.keys(DEF.economy).map((k) => [k, k === 'dealOff' ? num('e-dealOff') / 100 : num('e-' + k)]));
+  if (Object.keys(GEAR).some((x) => !(g[x].price > 0)) || Object.entries({ ...n, ...l }).some(([k, v]) => k !== 'venom' && !(v > 0)) || !(e.starterPrice > 0)) return toast('כל המחירים חייבים להיות גדולים מאפס', true);
+  await save('gear', g); await save('guns', n); await save('looks', l); await save('economy', e);
 };
 document.querySelectorAll('#p-combat input').forEach((i) => i.oninput = combatNote);
 $('save-combat').onclick = () => {
