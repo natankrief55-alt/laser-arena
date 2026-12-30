@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser Live · Account deletion</title>
+<style>
+body{margin:0;background:#0f1318;color:#d9dfe6;font:16px/1.6 system-ui,"Segoe UI",Arial,sans-serif}
+main{max-width:760px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:28px;margin:0 0 4px;color:#fff}h2{font-size:19px;margin:28px 0 6px;color:#fff}
+p,li{margin:6px 0}ul{padding-inline-start:22px}a{color:#7ec8ff}.d{color:#8d99a6}
+hr{border:0;border-top:1px solid #2a323c;margin:44px 0}
+.f{display:grid;gap:12px;max-width:460px;margin:14px 0}.f label{display:grid;gap:4px}.f input{font:inherit;padding:10px;background:#1a2028;border:1px solid #3a4552;border-radius:6px;color:#fff}.f button{font:inherit;font-weight:700;padding:12px;border:0;border-radius:6px;background:#c4322b;color:#fff;cursor:pointer}.f button:disabled{opacity:.5}.note{min-height:1.6em;color:#ffd34d}
+</style>
+</head>
+<body>
+<main>
+<p><a href="#en">English version</a></p>
+<h1>מחיקת חשבון ב-Laser Live</h1>
+<h2>הדרך המהירה: מתוך המשחק</h2>
+<p>הגדרות ← שפה, פרטיות ועזרה ← "מחיקת החשבון וכל הנתונים". המחיקה מיידית.</p>
+<h2>אין לך כבר את המשחק?</h2>
+<p>ממלאים את הטופס. נבדוק את הבקשה ונמחק תוך 30 יום. את מזהה השחקן אפשר להעתיק במשחק: הגדרות ← שפה, פרטיות ועזרה.</p>
+<form class="f" data-l="he">
+<label>מזהה השחקן<input name="id" required minlength="10" maxlength="40" autocomplete="off" dir="ltr"></label>
+<label>שם השחקן במשחק<input name="name" required maxlength="14" autocomplete="off"></label>
+<label>פרטים שיעזרו לוודא שהחשבון שלך, למשל דרגה או מתי שיחקת (לא חובה)<input name="more" maxlength="200" autocomplete="off"></label>
+<button>שליחת בקשת מחיקה</button>
+<p class="note" role="status"></p>
+</form>
+<p>אם המזהה כבר לא בידך, אפשר לכתוב לכתובת המייל שבדף המשחק בחנות.</p>
+<h2>מה נמחק</h2>
+<p>שם השחקן, תוצאות, דרגה, מטבעות, פריטים שנקנו, קבוצת הגיל, ההסכמות והדיווחים. אי אפשר לשחזר. סטטיסטיקה וקריסות נמחקות אצל Google לפי זמני השמירה שלה, ורישום הקנייה נשאר בחנות.</p>
+<hr>
+<div id="en" lang="en" dir="ltr">
+<h1>Delete your Laser Live account</h1>
+<h2>The quick way: inside the game</h2>
+<p>Settings, Language, privacy, help, "Delete account and all data". It is deleted at once.</p>
+<h2>No longer have the game?</h2>
+<p>Fill in the form. We check the request and delete within 30 days. The player ID can be copied in the game: Settings, Language, privacy, help.</p>
+<form class="f" data-l="en">
+<label>Player ID<input name="id" required minlength="10" maxlength="40" autocomplete="off" dir="ltr"></label>
+<label>Player name in the game<input name="name" required maxlength="14" autocomplete="off"></label>
+<label>Details that help us check the account is yours, such as rank or when you played (optional)<input name="more" maxlength="200" autocomplete="off"></label>
+<button>Send deletion request</button>
+<p class="note" role="status"></p>
+</form>
+<p>If you no longer have the ID, write to the email address on the game's store page.</p>
+<h2>What is deleted</h2>
+<p>Player name, results, rank, coins, bought items, age group, consents and reports. This cannot be undone. Statistics and crash data are deleted by Google after its own retention periods, and the purchase record stays with the store.</p>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+const cfg = {
+  apiKey: "AIzaSyAaVfXklxynrwv_ZFu-oW3mJic-E0zGcc4",
+  authDomain: "laser-arena-85348.firebaseapp.com",
+  databaseURL: "https://laser-arena-85348-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "laser-arena-85348",
+};
+const say = { he: ['שולח...', 'הבקשה נשלחה. נמחק תוך 30 יום.', 'השליחה נכשלה. נסו שוב, או כתבו למייל שבדף המשחק בחנות.'], en: ['Sending...', 'Request sent. We will delete within 30 days.', 'Sending failed. Try again, or write to the email on the store page.'] };
+// an app of its own that remembers nothing: a signed-in manager stays signed in
+const app = firebase.initializeApp(cfg, 'wipe'), auth = app.auth(), db = app.database();
+document.querySelectorAll('.f').forEach((f) => f.onsubmit = async (e) => {
+  e.preventDefault();
+  const t = say[f.dataset.l], note = f.querySelector('.note'), b = f.querySelector('button'), now = firebase.database.ServerValue.TIMESTAMP;
+  b.disabled = true; note.textContent = t[0];
+  try {
+    await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
+    const u = auth.currentUser || (await auth.signInAnonymously()).user;
+    await db.ref('users/' + u.uid).update({ wipe: { id: f.elements.id.value.trim(), name: f.elements.name.value.trim(), more: f.elements.more.value.trim(), at: now }, flagAt: now });
+    note.textContent = t[1];
+  } catch (err) { note.textContent = t[2]; b.disabled = false; }
+});
+</script>
+</body>
+</html>

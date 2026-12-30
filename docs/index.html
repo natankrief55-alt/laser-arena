@@ -286,6 +286,7 @@ tr:hover td{background:#ffffff05}
     <!-- players -->
     <section id="p-players" class="hide">
       <div class="top"><h1>שחקנים</h1></div>
+      <div class="card"><h2>דיווחים ובקשות מחיקה</h2><div id="flags" class="muted">טוען...</div></div>
       <div class="card">
         <div class="row"><div><label>חיפוש לפי שם (התחלה של השם)</label><input id="q"></div><div style="flex:0"><button id="search">חיפוש</button></div><div style="flex:0"><button class="ghost" id="recent">אחרונים שהתחברו</button></div></div>
         <table style="margin-top:12px"><thead><tr><th>שם</th><th>מזהה</th><th>מטבעות</th><th>נרשם</th><th>נראה לאחרונה</th><th>סטטוס</th><th></th></tr></thead><tbody id="ptab"></tbody></table>
@@ -300,7 +301,7 @@ tr:hover td{background:#ffffff05}
 
     <!-- rooms -->
     <section id="p-rooms" class="hide">
-      <div class="top"><h1>חדרים חיים</h1><button class="ghost" id="rooms-r">רענון</button></div>
+      <div class="top"><h1>חדרים חיים</h1><button class="ghost" id="rooms-old">ניקוי חדרים ישנים (מעל יממה)</button><button class="ghost" id="rooms-r">רענון</button></div>
       <div class="card"><table><thead><tr><th>קוד</th><th>מצב</th><th>שחקנים</th><th>מוד</th><th>נשק</th><th>נוצר</th><th></th></tr></thead><tbody id="rtab"></tbody></table></div>
     </section>
 
@@ -312,6 +313,10 @@ tr:hover td{background:#ffffff05}
           <div class="switch"><input type="checkbox" id="y-m"><b>חוסם משחק לכולם</b></div>
           <label>הודעת תחזוקה</label><input id="y-mt">
           <label>גרסה מינימלית (מספר build)</label><input type="number" id="y-min"></div>
+        <div class="card"><h2>תנאים ופרטיות</h2>
+          <p class="muted">כשמשנים את הטקסט באתר, מעלים כאן את המספר (למשל 1.1). כל השחקנים יתבקשו לאשר מחדש. אי אפשר לחזור למספר נמוך.</p>
+          <div class="row"><div><label>תנאי שימוש</label><input id="l-terms"></div><div><label>פרטיות</label><input id="l-privacy"></div><div><label>בטיחות</label><input id="l-safety"></div></div>
+          <button id="save-legal" class="ok" style="margin-top:10px">שמירה ובקשת אישור מחדש</button></div>
         <div class="card"><h2>היכולת לגדול</h2>
           <p class="muted" style="line-height:1.8">
           • הגדרות, חנות ודירוג: נשמרים פעם אחת ונקראים ע"י כל השחקנים, ללא מגבלה מעשית.<br>
@@ -367,7 +372,7 @@ document.querySelectorAll('nav .item').forEach((it) => it.onclick = () => {
   document.querySelectorAll('main section').forEach((s) => s.classList.toggle('hide', s.id !== 'p-' + it.dataset.p));
   if (it.dataset.p === 'lb') loadLb();
   if (it.dataset.p === 'rooms') loadRooms();
-  if (it.dataset.p === 'players') recent();
+  if (it.dataset.p === 'players') { recent(); loadFlags(); }
 });
 
 const PCT = ['magPower', 'perSecond', 'grenade', 'healPerSecond', 'healUpTo'], XP = ['xpKill', 'xpHit', 'xpWin', 'xpPlay'];
@@ -396,6 +401,7 @@ const DEF = {
   combat: { hp: 500, magPower: .9, perSecond: .35, grenade: .6, head: 1.5, closeHead: 1.1, body: 1, arms: .75, legs: .5, healAfter: 8, healPerSecond: .04, healUpTo: .6, hitGapMs: 1000 },
   ads: { enabled: false, interstitialEvery: 3, perDay: 15, gapMinutes: 3, chestHours: 4, spots: { revive: { on: true, daily: 5, reward: 50 }, aid: { on: true, daily: 3, reward: 20 }, twice: { on: true, daily: 5, reward: 60 }, spin: { on: true, daily: 2 }, chest: { on: true, daily: 3 }, smoke: { on: true, daily: 1 }, shield: { on: true, daily: 3 }, boost: { on: true, daily: 3, reward: 150 } }, android: {}, ios: {} },
   own: { on: false, share: 100, list: {} },
+  legal: { terms: '1.0', privacy: '1.0', safety: '1.0' },
   app: { announcement: '', maintenance: false, maintenanceText: 'המשחק בתחזוקה, נחזור בקרוב', minBuild: 0 },
   event: { on: true, title: 'SNIPER DUEL', weapon: 3 },
 };
@@ -409,6 +415,7 @@ async function loadAll() {
 }
 
 function fillForms() {
+  for (const k of ['terms', 'privacy', 'safety']) $('l-' + k).value = config.legal[k];
   const st = config.store;
   renderPacks();
   $('s-gren').value = st.grenadesPrice; $('s-laser').value = st.laserPrice; $('s-welcome').value = st.welcomeCoins; $('s-spins').value = st.spinsPerDay; $('s-sale').value = Math.round((st.saleDiscount || 0) * 100);
@@ -627,6 +634,12 @@ $('save-msg').onclick = async () => {
   await save('event', { on: $('e-on').checked, title: $('e-title').value, weapon: +$('e-w').value });
   await db.ref('config/app/announcement').set($('m-ann').value.trim());
 };
+$('save-legal').onclick = async () => {
+  const v = Object.fromEntries(['terms', 'privacy', 'safety'].map((k) => [k, $('l-' + k).value.trim()]));
+  if (Object.values(v).some((x) => !/^\d+(\.\d+){0,2}$/.test(x))) return toast('מספר גרסה לא תקין', true);
+  if (!confirm('כל השחקנים יתבקשו לאשר מחדש אם העלית מספר. להמשיך?')) return;
+  config.legal = v; await save('legal', v);
+};
 $('save-sys').onclick = () => db.ref('config/app').update({ maintenance: $('y-m').checked, maintenanceText: $('y-mt').value, minBuild: num('y-min') }).then(() => toast('נשמר ✓'), (e) => toast(e.code || e.message, true));
 
 let chart;
@@ -659,8 +672,11 @@ function playerRows(map) {
       const banned = bans[i].val() === true;
       return `<tr><td><b>${esc(u.name || '—')}</b>${u.report && u.report.text ? `<div class="note" style="max-width:280px;white-space:normal">📩 ${esc(u.report.text)} · ${when(u.report.at)}</div>` : ''}</td><td class="mono">${id.slice(0, 10)}…</td><td>${fmt(u.coins)}</td><td>${when(u.created)}</td><td>${when(u.lastSeen)}</td>
       <td>${banned ? '<span class="pill r">מושעה</span>' : '<span class="pill g">פעיל</span>'}</td>
-      <td style="white-space:nowrap"><button class="ghost" data-g="${id}">מתנת מטבעות</button> <button class="${banned ? 'ok' : 'danger'}" data-b="${id}" data-v="${banned ? 0 : 1}">${banned ? 'ביטול השעיה' : 'השעיה'}</button></td></tr>`;
+      <td style="white-space:nowrap"><button class="ghost" data-g="${id}">מתנת מטבעות</button> <button class="ghost" data-n="${id}">החלפת שם</button> <button class="ghost" data-k="${i}">הסכמות</button> <button class="danger" data-z="${i}">מחיקה</button> <button class="${banned ? 'ok' : 'danger'}" data-b="${id}" data-v="${banned ? 0 : 1}">${banned ? 'ביטול השעיה' : 'השעיה'}</button></td></tr>`;
     }).join('') || '<tr><td colspan="7" class="muted">אין תוצאות</td></tr>';
+    $('ptab').querySelectorAll('[data-n]').forEach((b) => b.onclick = () => rename(b.dataset.n));
+    $('ptab').querySelectorAll('[data-z]').forEach((b) => b.onclick = async () => { const [id, u] = rows[+b.dataset.z]; if (await wipe(id, u.name)) recent(); });
+    $('ptab').querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { const [, u] = rows[+b.dataset.k], l = Object.values(u.consentLog || {}); alert('קבוצת גיל: ' + (u.age || 'לא ידוע') + '\n' + (l.length ? l.map((c) => when(c.at) + ' · תנאים ' + c.terms + ' · פרטיות ' + c.privacy + ' · בטיחות ' + c.safety + ' · ' + c.lang).join('\n') : 'אין הסכמות שמורות')); });
     $('ptab').querySelectorAll('[data-g]').forEach((b) => b.onclick = async () => {
       const n = +prompt('כמה מטבעות לתת? (מגרסה 55 מגיע מיד, בגרסאות קודמות רק אחרי סגירה מלאה ופתיחה)', '100'); if (!n) return;
       try { await db.ref('grants/' + b.dataset.g).set(firebase.database.ServerValue.increment(n)); toast('נשלח ✓'); } catch (e) { toast('לא נשלח: ' + (e.code || e.message)); }
@@ -671,6 +687,44 @@ function playerRows(map) {
       toast('עודכן ✓'); recent();
     });
   });
+}
+// reports about players, and deletion requests from the website; each in the sender's own record
+const WHY = { name: 'שם פוגעני', abuse: 'הטרדה או שפה פוגענית', cheat: 'רמאות', unsafe: 'התנהגות מסוכנת', photo: 'תמונת קיר' };
+async function rename(id, now) {
+  const n = (prompt('שם חדש לשחקן (עד 14 תווים). הוא יקבל אותו בכניסה הבאה.', 'Player ' + (1000 + Math.floor(Math.random() * 9000))) || '').trim().slice(0, 14); if (!n) return;
+  try {
+    const up = { ['users/' + id + '/rename']: n, ['users/' + id + '/name']: n };
+    if ((await db.ref('leaderboard/' + id + '/name').get()).exists()) up['leaderboard/' + id + '/name'] = n;
+    await db.ref().update(up); toast('השם הוחלף ✓'); recent(); loadFlags();
+  } catch (e) { toast('לא הוחלף: ' + (e.code || e.message), true); }
+}
+async function wipe(id, name) {
+  if (!confirm('למחוק לתמיד את כל הנתונים של ' + (name || id) + '? כולל מטבעות שנקנו. אי אפשר לשחזר.')) return false;
+  try { for (const w of ['leaderboard/', 'grants/', 'users/']) await db.ref(w + id).remove(); toast('נמחק ✓'); return true; }
+  catch (e) { toast('לא נמחק: ' + (e.code || e.message), true); return false; }
+}
+async function loadFlags() {
+  try {
+    const v = (await db.ref('users').orderByChild('flagAt').startAt(1).limitToLast(60).get()).val() || {}, rows = [];
+    for (const [from, u] of Object.entries(v)) {
+      if (u.wipe) rows.push({ from, wipe: true, id: String(u.wipe.id || ''), name: u.wipe.name, why: 'בקשת מחיקה מהאתר' + (u.wipe.more ? ': ' + u.wipe.more : ''), at: u.wipe.at });
+      for (const [id, f] of Object.entries(u.flags || {})) rows.push({ from, id, name: f.name, why: WHY[f.why] || f.why, at: f.at, by: u.name });
+    }
+    rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+    $('flags').innerHTML = rows.length ? '<table><thead><tr><th>על מי</th><th>מה</th><th>מי דיווח</th><th>מתי</th><th></th></tr></thead><tbody>' + rows.map((r, i) => `<tr><td><b>${esc(r.name)}</b> <span class="mono">${esc(r.id.slice(0, 10))}</span></td><td>${esc(r.why)}</td><td>${esc(r.by || '')}</td><td>${when(r.at)}</td><td style="white-space:nowrap">${r.wipe ? `<button class="danger" data-w="${i}">בדיקה ומחיקה</button>` : `<button class="ghost" data-r="${i}">החלפת שם</button> <button class="danger" data-s="${i}">השעיה</button>`} <button class="ghost" data-o="${i}">טופל</button></td></tr>`).join('') + '</tbody></table>' : 'אין דיווחים פתוחים';
+    const done = async (r) => { await db.ref('users/' + r.from + (r.wipe ? '' : '/flags/' + r.id)).remove(); loadFlags(); };
+    const on = (k, f) => $('flags').querySelectorAll('[data-' + k + ']').forEach((b) => b.onclick = () => f(rows[+b.dataset[k]]));
+    on('r', (r) => rename(r.id));
+    on('s', async (r) => { if (!confirm('להשעות את השחקן ממשחקים מקוונים?')) return; await db.ref('banned/' + r.id).set(true); toast('הושעה ✓'); recent(); });
+    on('o', done);
+    on('w', async (r) => {
+      if (!/^[A-Za-z0-9]{10,40}$/.test(r.id)) return toast('המזהה בבקשה לא תקין', true);
+      const u = (await db.ref('users/' + r.id).get()).val();
+      if (!u) return toast('אין שחקן עם המזהה הזה', true);
+      if ((u.name || '').trim() !== (r.name || '').trim() && !confirm('זהירות: השם בבקשה "' + r.name + '" שונה מהשם בחשבון "' + (u.name || '') + '". להמשיך?')) return;
+      if (await wipe(r.id, u.name)) done(r);
+    });
+  } catch (e) { $('flags').textContent = 'הדיווחים לא נטענו: ' + (e.code || e.message); }
 }
 async function recent() { playerRows((await db.ref('users').orderByChild('lastSeen').limitToLast(100).get()).val()); }
 $('recent').onclick = recent;
@@ -697,6 +751,14 @@ async function loadRooms() {
   $('rtab').querySelectorAll('[data-x]').forEach((b) => b.onclick = async () => { if (!confirm('לסגור את החדר? השחקנים יחזרו לתפריט.')) return; await db.ref('rooms/' + b.dataset.x).remove(); loadRooms(); });
 }
 $('rooms-r').onclick = loadRooms;
+// a room that nobody closed properly must not keep names behind
+$('rooms-old').onclick = async () => {
+  const v = (await db.ref('rooms').get()).val() || {}, old = Object.entries(v).filter(([, r]) => !r.createdAt || r.createdAt < Date.now() - 864e5).map(([c]) => c);
+  if (!old.length) return toast('אין חדרים ישנים');
+  if (!confirm('למחוק ' + old.length + ' חדרים ישנים?')) return;
+  await db.ref('rooms').update(Object.fromEntries(old.map((c) => [c, null]))).then(() => toast('נוקה ✓'), async () => { for (const c of old) await db.ref('rooms/' + c).remove(); toast('נוקה ✓'); });
+  loadRooms();
+};
 </script>
 </body>
 </html>
